@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using ForgeMission.Application.Transport;
+using ForgeMission.Conversations.Contracts;
 using ForgeMission.Tests.Cli.Harness;
 
 namespace ForgeMission.Tests.Cli;
@@ -64,18 +65,48 @@ public sealed class ForgeProjectTests
     [InlineData("root")]
     [InlineData("project")]
     [InlineData("create")]
-    public async Task Command_help_exposes_project_creation(string level)
+    [InlineData("rename")]
+    public async Task Command_help_exposes_project_commands(string level)
     {
         var args = level switch
         {
             "root" => new[] { "--help" },
             "project" => new[] { "project", "--help" },
-            _ => new[] { "project", "create", "--help" },
+            _ => new[] { "project", level, "--help" },
         };
         var result = await InvokeAsync(args);
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains(level == "root" ? "project" : level == "project" ? "create" : "folder", result.Output);
+        var expected = level switch
+        {
+            "root" => "project",
+            "project" => "create",
+            "create" => "--name",
+            _ => "--project",
+        };
+        Assert.Contains(expected, result.Output);
         Assert.Equal("", result.Error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Project_create_accepts_a_name_with_or_without_a_folder_and_stays_offline(bool explicitFolder)
+    {
+        await using var harness = ForgeCliHarness.Start();
+        var folder = explicitFolder
+            ? Directory.CreateDirectory(Path.Combine(harness.WorkingDirectory, "chosen folder")).FullName
+            : harness.WorkingDirectory;
+        string[] args = explicitFolder
+            ? ["project", "create", folder, "--name", "Field notes"]
+            : ["project", "create", "--name", "Field notes"];
+
+        var result = await harness.RunAsync(args);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Empty(result.StandardError);
+        Assert.Empty(harness.Proxy.Attempts);
+        using var declaration = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "forge.project.json")));
+        Assert.Equal("Field notes", declaration.RootElement.GetProperty("name").GetString());
     }
 
     [Fact]
@@ -137,9 +168,61 @@ public sealed class ForgeProjectTests
         Assert.Equal(message, error.ToString().Trim());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Project_rename_uses_the_selected_file_and_prints_the_hosted_name(bool explicitProject)
+    {
+        await using var harness = ForgeCliHarness.Start();
+        var projectId = Guid.NewGuid();
+        const string hostedName = "New project";
+        var json = ConversationContractsJsonContext.Default;
+        var reply = JsonSerializer.Serialize(new MissionProjectSummary(projectId, hostedName), json.MissionProjectSummary);
+        var stub = await harness.StartStubAsync(_ => new StubResponse(200, reply));
+        harness.SignIn(stub.Address.ToString());
+        harness.WriteConfig($$"""{ "api": { "endpoint": "{{stub.Address}}" } }""");
+        var file = explicitProject ? "selected project.json" : "forge.project.json";
+        var path = Path.Combine(harness.WorkingDirectory, file);
+        var original = $$"""{"projectId":"{{projectId}}","folders":["."],"name":"Local name"}""";
+        File.WriteAllText(path, original);
+        string[] args = explicitProject
+            ? ["project", "rename", "  New project  ", "--project", file]
+            : ["project", "rename", "  New project  "];
+
+        var result = await harness.RunAsync(args);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(hostedName, result.StandardOutput.TrimEnd());
+        Assert.Empty(result.StandardError);
+        Assert.Empty(harness.Proxy.Attempts);
+        var sent = Assert.Single(stub.Requests);
+        Assert.Equal("POST", sent.Method);
+        Assert.Equal("/api/RenameMissionProject", sent.PathAndQuery);
+        Assert.Equal("Bearer fg_test_key", sent.Headers["Authorization"]);
+        var request = JsonSerializer.Deserialize(sent.Body, json.RenameMissionProjectRequest);
+        Assert.NotNull(request);
+        Assert.Equal(projectId, request.ProjectId);
+        Assert.NotEqual(Guid.Empty, request.CommandId);
+        Assert.Equal(hostedName, request.Name);
+        Assert.Equal(original, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task Project_rename_without_platform_sign_in_stops_before_network_access()
+    {
+        await using var harness = ForgeCliHarness.Start();
+
+        var result = await harness.RunAsync("project", "rename", "New project");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.StandardOutput);
+        Assert.Equal("Not signed in. Run `forge login`.", result.StandardError.TrimEnd());
+        Assert.Empty(harness.Proxy.Attempts);
+    }
+
     private static Task<int> RunAsync(string? folder, Func<CreateProjectRequest, Task<CreateProjectResponse>> create,
         TextWriter output, TextWriter error) =>
-        (Task<int>)RunCore.Invoke(null, [folder, create, output, error])!;
+        (Task<int>)RunCore.Invoke(null, [folder, null, create, output, error])!;
 
     private static async Task<(int ExitCode, string Output, string Error)> InvokeAsync(string[] args)
     {
