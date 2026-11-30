@@ -28,7 +28,7 @@ and services.
 
 - MCL parsing or execution, provider SDK adaptation, or search.
 - Project and mission-authoring rules, durable conversation state, or Bob's capability authority;
-  `forge run` and `forge project create` compose those services through `Katasec.Forge.Client`
+  `forge run` and the project commands compose those services through `Katasec.Forge.Client`
   from [forge-client](https://github.com/katasec/forge-client).
 
 ## Change admission
@@ -49,7 +49,7 @@ forge-client.
 | [ForgeDurableRun](Commands/ForgeDurableRun.cs) | `forge run`: one turn of a mission as a cloud conversation in the project, with Hands. |
 | [RunInputs](Commands/RunInputs.cs) | `forge run --input`: parses and checks named inputs and builds the turn's `MissionNamedInputs`. |
 | [RunTranscript](Commands/RunTranscript.cs) | `forge run --verbose`: one stderr line per expert step, Hands use, error or unfinished run. |
-| [ForgeProject](Commands/ForgeProject.cs) | `forge project create`: writes `forge.project.json` through the shared Client. |
+| [ForgeProject](Commands/ForgeProject.cs) | Creates a project declaration or renames a hosted project through the shared Client. |
 | [AuthCommands](Commands/AuthCommands.cs) | `forge registry login`, `forge login`, `forge whoami` and `forge logout`. |
 | [PlatformLogin](Commands/PlatformLogin.cs) | Platform sign-in (loopback + PKCE), key exchange, `whoami` and logout; its wire types are in [PlatformLoginContracts](Contracts/PlatformLoginContracts.cs). |
 | [ProviderCommand](Commands/ProviderCommand.cs) | `forge provider list` and `forge provider scaffold` (prints or appends a `forge.toml` provider block). |
@@ -99,7 +99,13 @@ flowchart LR
 - **Composition:** `Program` registers the commands; each command file wires existing owners. Provider and search behavior belong in
   [Chat Clients](../ForgeMission.ChatClients/README.md) and [Scout](../ForgeMission.Scout/README.md);
   OCI retrieval belongs in [Mission Registry](../ForgeMission.MissionRegistry/README.md).
-- **Project creation:** `forge project create [folder]` writes `forge.project.json` (`folders: ["."]` and a new `projectId`) unless one is already there. The folder defaults to cwd and must exist. It makes no server call and needs no sign-in; forge-client's Projects owner holds the file rules. A rerun keeps the existing Project.
+- **Project creation:** `forge project create [folder] [--name <name>]` writes a display name, new
+  `projectId` and `folders: ["."]` to `forge.project.json`. The folder defaults to the current
+  directory and must exist. Creation is offline and keeps an existing declaration unchanged.
+  Without `--name`, use the folder name or `Project` if the folder name is invalid.
+- **Project rename:** `forge project rename <name> [--project <file>]` uses the selected manifest's
+  project ID to update its hosted name. It needs a platform sign-in and a prior run of that project.
+  It prints the updated hosted name and leaves the local manifest unchanged.
 - **Portable files:** `forge.project.json` carries the stable `projectId`, mission/version
   references and relative repository folders.
 - **MCP:** `forge mcp <mission.mcl>` runs the mission locally in-process for each tool call; its
