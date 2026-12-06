@@ -6,6 +6,7 @@ $script:fixture = Join-Path $script:testRoot 'checkout'
 $script:remote = Join-Path $script:testRoot 'origin.git'
 $script:remoteAssets = Join-Path $script:testRoot 'remote-assets'
 $script:mockRelease = $null
+$script:mockPullRequests = @()
 $script:latestTag = 'v0.9.5'
 $script:uploadCount = 0
 $script:failUpload = $false
@@ -15,6 +16,7 @@ function Test-CliScripts {
     Initialize-Fixture
     . "$script:fixture/scripts/version.ps1"
     Test-VersionPolicy
+    Test-ReleaseTrigger
     Test-ReleaseBoundaries
     Test-BuildFailure
     Write-Host "PASS: $script:passed CLI script boundary checks."
@@ -44,11 +46,33 @@ function Test-VersionPolicy {
     finally { $script:repositoryRoot = $originalRoot }
 }
 
+function Test-ReleaseTrigger {
+    $testSource = Invoke-Git rev-parse HEAD
+    Write-PushEvent $testSource -Ref refs/heads/topic
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'non-forced push' 'Topic push cannot reserve a release'
+    Write-PushEvent $testSource -Forced
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'non-forced push' 'Forced main push cannot reserve a release'
+    Write-PushEvent $testSource
+    $env:GITHUB_SHA = Invoke-Git rev-parse HEAD^
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'workflow SHA' 'Event and workflow source identities must agree'
+    Write-PushEvent $testSource
+    $script:mockPullRequests = @()
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'exactly one merged PR' 'Main push without a merged PR cannot release'
+    Write-PushEvent $testSource
+    $script:mockPullRequests[0].base.ref = 'topic'
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'exactly one merged PR' 'PR merged into a topic branch cannot release'
+    Write-PushEvent $testSource
+    $script:mockPullRequests += $script:mockPullRequests[0]
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'exactly one merged PR' 'Ambiguous merged PR cannot release'
+    Assert-Equal (@(Get-CliTags).Count) 1 'Rejected release triggers leave version tags unchanged'
+}
+
 function Test-ReleaseBoundaries {
     $testSource = Invoke-Git rev-parse HEAD
-    Write-MergeEvent $testSource @()
+    Write-PushEvent $testSource
     . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl
     Assert-Equal (Invoke-Git rev-parse 'v0.10.0^{commit}') $testSource 'Minor reservation at exact source'
+    $script:mockPullRequests = @()
     . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl
     Assert-Equal (@(Get-CliTags).Count) 2 'Reservation rerun reuses tag'
     Assert-Equal (Get-CliVersion v0.10.0).Identity "0.10.0+$testSource" 'Official identity'
@@ -70,19 +94,20 @@ function Test-ReleaseBoundaries {
     Remove-Item (Join-Path $fixtureAssets 'forge-osx-arm64.zip.sha256')
     Assert-Fails { Assert-AssetSet $fixtureAssets } 'exactly four' 'Incomplete set rejected'
     Add-FixtureCommit 'patch'
-    Write-MergeEvent (Invoke-Git rev-parse HEAD) @('release:patch')
+    Write-PushEvent (Invoke-Git rev-parse HEAD) @('release:patch')
     . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl
     Assert-True (@(Get-CliTags) -contains 'v0.10.1') 'Bug-fix reservation increments patch'
     $script:latestTag = 'v0.10.1'
     $Source = $testSource
     Assert-True (-not (Test-LatestDescendant)) 'Older source cannot become latest'
-    Write-MergeEvent (Invoke-Git rev-parse HEAD) @('release:major')
-    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'Major releases require' 'Major never automatic'
     Invoke-Git tag v0.10.2 | Out-Null
-    Write-MergeEvent (Invoke-Git rev-parse HEAD) @()
+    Write-PushEvent (Invoke-Git rev-parse HEAD)
     Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'ambiguous' 'Conflicting source tags refused'
-    Write-MergeEvent $testSource @()
-    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'exact PR merge commit' 'Moving checkout rejected'
+    Write-PushEvent $testSource
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'exact main push SHA' 'Moving checkout rejected'
+    Add-FixtureCommit 'major'
+    Write-PushEvent (Invoke-Git rev-parse HEAD) @('release:major')
+    Assert-Fails { . "$script:fixture/scripts/release.ps1" -Action prepare -Repository test/forge-mcl } 'Major releases require' 'Major never automatic'
 }
 
 function Test-BuildFailure {
@@ -124,12 +149,14 @@ function Add-FixtureCommit {
     Invoke-Git push --quiet origin main | Out-Null
 }
 
-function Write-MergeEvent {
-    param([string]$Commit, [string[]]$Labels)
-    $event = @{ action = 'closed'; repository = @{ full_name = 'test/forge-mcl' }; pull_request = @{
-        merged = $true; merge_commit_sha = $Commit; base = @{ ref = 'main' }; labels = @($Labels | ForEach-Object { @{ name = $_ } }) } }
-    $env:GITHUB_EVENT_PATH = Join-Path $script:testRoot 'merge.json'
-    $env:GITHUB_EVENT_NAME = 'pull_request_target'
+function Write-PushEvent {
+    param([string]$Commit, [string[]]$Labels, [string]$Ref = 'refs/heads/main', [switch]$Forced)
+    $event = @{ ref = $Ref; forced = [bool]$Forced; deleted = $false; after = $Commit; repository = @{ full_name = 'test/forge-mcl' } }
+    $script:mockPullRequests = @(@{ merged_at = '2026-12-06T00:00:00Z'; merge_commit_sha = $Commit;
+        base = @{ ref = 'main'; repo = @{ full_name = 'test/forge-mcl' } }; labels = @($Labels | ForEach-Object { @{ name = $_ } }) })
+    $env:GITHUB_EVENT_PATH = Join-Path $script:testRoot 'push.json'
+    $env:GITHUB_EVENT_NAME = 'push'
+    $env:GITHUB_SHA = $Commit
     $env:GITHUB_OUTPUT = Join-Path $script:testRoot 'outputs.txt'
     $event | ConvertTo-Json -Depth 5 | Set-Content $env:GITHUB_EVENT_PATH
 }
@@ -175,6 +202,10 @@ function Invoke-FakeApi {
     }
     if ($Arguments[1] -eq 'repos/test/forge-mcl/releases/1') {
         return ConvertTo-Json -InputObject $script:mockRelease -Depth 5 -Compress
+    }
+    if ($Arguments[1] -eq "repos/test/forge-mcl/commits/$env:GITHUB_SHA/pulls" -and
+        $Arguments -contains '--paginate' -and $Arguments -contains '--slurp') {
+        return ConvertTo-Json -InputObject (,$script:mockPullRequests) -Depth 6 -Compress
     }
     if ($Arguments[1] -like '*/git/refs') {
         $ref = ($Arguments | Where-Object { $_ -like 'ref=*' }).Substring(4)
