@@ -2,15 +2,14 @@ name: Release CLI
 
 on:
   pull_request:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: cli-${{ github.event_name == 'pull_request_target' && 'releases' || github.run_id }}
+  group: cli-${{ github.event_name == 'push' && 'releases' || github.run_id }}
   queue: max
 
 env:
@@ -22,17 +21,18 @@ defaults:
 
 jobs:
   prepare:
-    if: github.event.pull_request.merged == true
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     outputs:
       tag: ${{ steps.prepare.outputs.tag }}
       source_sha: ${{ steps.prepare.outputs.source_sha }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Reserve release identity
         id: prepare
@@ -109,7 +109,7 @@ jobs:
 
   publish:
     needs: [prepare, build]
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -38,8 +38,9 @@ project folder, and nowhere else; terminal tools are not granted. Without a `for
 
 ## CLI releases
 
-The [Release CLI workflow](.github/workflows/release.yml) runs automatically when a PR merges into
-`main`. It reserves one immutable `vX.Y.Z` tag at the exact merge commit and calls the same Make
+The [Release CLI workflow](.github/workflows/release.yml) publishes from a push to `main` whose
+exact source commit belongs to a merged PR into `main`. It reserves one immutable `vX.Y.Z` tag
+at that commit and calls the same Make
 build path for macOS ARM64, Linux x64, Linux ARM64 and Windows ARM64. By default each merge bumps
 minor and resets patch; label a bug-fix PR `release:patch` before merging to bump patch instead.
 Major bumps are never automatic: `release:major` stops with an operator-approval requirement;

@@ -29,8 +29,9 @@ development since the nearest reachable CLI tag. These environment values are re
 without Make or YAML version arithmetic. Ordinary builds require full history and tags; fetch
 missing history rather than falling back to the SDK version.
 
-Preparation consumes the frozen `GITHUB_EVENT_PATH` for a merged PR into `main` and emits job
-outputs via `GITHUB_OUTPUT`. Publication consumes its `RELEASE_TAG`/`SOURCE_SHA`, all eight
+Preparation validates the `main` push in `GITHUB_EVENT_PATH` against `GITHUB_SHA` and the exact
+checkout. For a new tag it checks the associated merged PR and reads its release label. It emits
+job outputs via `GITHUB_OUTPUT`. Publication consumes its `RELEASE_TAG`/`SOURCE_SHA`, all eight
 downloaded assets in `CLI_OUTPUT`, and the scoped `GH_TOKEN`. Only unpublished draft assets may be
 replaced. Package versions and unrelated component publication targets remain independent.
 

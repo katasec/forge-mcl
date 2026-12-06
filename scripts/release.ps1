@@ -23,17 +23,16 @@ function Invoke-CliRelease {
 }
 
 function Prepare-Release {
-    $event = Read-MergeEvent
-    $sourceSha = $event.pull_request.merge_commit_sha
-    if ((Invoke-Git rev-parse HEAD) -ne $sourceSha) { throw 'Checkout must be the exact PR merge commit, not its head or moving main.' }
+    $sourceSha = Read-MainPushSource
+    if ((Invoke-Git rev-parse HEAD) -cne $sourceSha) { throw 'Checkout does not match the exact main push SHA.' }
     if (Invoke-Git status --porcelain) { throw 'Release preparation requires a clean checkout.' }
     Assert-MainAncestor $sourceSha
-    $labels = @($event.pull_request.labels | ForEach-Object { $_.name })
-    if ($labels -contains 'release:major') { throw 'Major releases require a separate explicit operator request or approval; automatic X increments are disabled.' }
     $tags = @(Get-CliTags | Where-Object { (Invoke-Git rev-parse "refs/tags/$_^{commit}") -eq $sourceSha })
     if ($tags.Count -gt 1) { throw 'Multiple CLI version tags at this source SHA; reservation is ambiguous.' }
     $tag = $tags | Select-Object -First 1
     if (-not $tag) {
+        $labels = @(Get-MergedPullRequest $sourceSha | ForEach-Object { $_.labels } | ForEach-Object { $_.name })
+        if ($labels -contains 'release:major') { throw 'Major releases require a separate explicit operator request or approval; automatic X increments are disabled.' }
         $bump = 'minor'
         if ($labels -contains 'release:patch') { $bump = 'patch' }
         $tag = Get-NextCliTag $bump
@@ -75,13 +74,28 @@ function Publish-Release {
     Write-Host "Published $ReleaseTag at $Source (latest=$latest)."
 }
 
-function Read-MergeEvent {
-    if (-not $env:GITHUB_EVENT_PATH) { throw 'GITHUB_EVENT_PATH must name the frozen merged-PR event.' }
+function Read-MainPushSource {
+    if (-not $env:GITHUB_EVENT_PATH) { throw 'GITHUB_EVENT_PATH must identify the main push event.' }
     $event = Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
-    if ($env:GITHUB_EVENT_NAME -ne 'pull_request_target' -or $event.action -ne 'closed' -or
-        -not $event.pull_request.merged -or $event.pull_request.base.ref -ne 'main' -or
-        $event.repository.full_name -ne $Repository) { throw 'Only a merged PR into this repository main may reserve a release.' }
-    return $event
+    if ($env:GITHUB_EVENT_NAME -cne 'push' -or $event.ref -cne 'refs/heads/main' -or
+        $event.forced -ne $false -or $event.deleted -ne $false -or $event.repository.full_name -cne $Repository) {
+        throw 'Only a non-forced push to this repository main may reserve a release.'
+    }
+    if ($event.after -cnotmatch '^[0-9a-f]{40}$' -or $event.after -cne $env:GITHUB_SHA) {
+        throw 'The push SHA must match the GitHub workflow SHA.'
+    }
+    return $event.after
+}
+
+function Get-MergedPullRequest {
+    param([string]$Commit)
+    $pages = Invoke-Gh api "repos/$Repository/commits/$Commit/pulls" --paginate --slurp | ConvertFrom-Json
+    $matches = @($pages | ForEach-Object { $_ } | Where-Object {
+        $_.merge_commit_sha -ceq $Commit -and $_.merged_at -and
+        $_.base.ref -ceq 'main' -and $_.base.repo.full_name -ceq $Repository
+    })
+    if ($matches.Count -ne 1) { throw 'Release source must match exactly one merged PR into this repository main.' }
+    return $matches[0]
 }
 
 function Assert-MainAncestor {
