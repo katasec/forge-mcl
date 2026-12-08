@@ -8,42 +8,36 @@ using ForgeMission.Core.Runtime;
 
 namespace ForgeMission.Cli.Commands;
 
-/// <summary>Runs a tool-free review using the CLI's existing ForgeAPI credentials.</summary>
-internal sealed class HostedHandsReviewer(IHttpClientFactory clients)
+/// <summary>Runs a tool-free review in the Project that originated the Hands request.</summary>
+internal sealed class HostedHandsReviewer
 {
     private const string ExpertResourceName = "ForgeMission.Cli.Resources.ReviewHandsRequest.md";
     private static readonly TimeSpan ReviewDeadline = TimeSpan.FromSeconds(30);
+    private ProjectConversation? _originatingConversation;
+
+    internal void Bind(ProjectConversation conversation) => _originatingConversation = conversation;
 
     internal async Task<HandsReviewVerdict> ReviewAsync(string originalPrompt, string toolName, JsonElement arguments, CancellationToken ct)
     {
+        if (_originatingConversation is not { } origin) return HandsReviewVerdict.Uncertain;
+
         using var review = CancellationTokenSource.CreateLinkedTokenSource(ct);
         review.CancelAfter(ReviewDeadline);
-        var project = Directory.CreateTempSubdirectory("forge-hands-review-");
-        try
+        var answer = await RunReviewAsync(origin, BuildInput(originalPrompt, toolName, arguments), review.Token);
+        review.Token.ThrowIfCancellationRequested();
+        return answer?.Trim() switch
         {
-            var answer = await RunReviewAsync(project.FullName, BuildInput(originalPrompt, toolName, arguments), review.Token);
-            review.Token.ThrowIfCancellationRequested();
-            return answer?.Trim() switch
-            {
-                "relevant" => HandsReviewVerdict.Relevant,
-                "irrelevant" => HandsReviewVerdict.Irrelevant,
-                _ => HandsReviewVerdict.Uncertain,
-            };
-        }
-        finally
-        {
-            project.Delete(recursive: true);
-        }
+            "relevant" => HandsReviewVerdict.Relevant,
+            "irrelevant" => HandsReviewVerdict.Irrelevant,
+            _ => HandsReviewVerdict.Uncertain,
+        };
     }
 
-    private async Task<string?> RunReviewAsync(string projectDirectory, string input, CancellationToken ct)
+    private static async Task<string?> RunReviewAsync(ProjectConversation origin, string input, CancellationToken ct)
     {
-        var projectFile = Path.Combine(projectDirectory, HostedMissionCommands.DefaultProjectFile);
-        await File.WriteAllTextAsync(projectFile, $$"""{"folders":[],"projectId":"{{Guid.NewGuid():D}}"}""", ct);
-        await using var app = ApplicationComposition.Create(clients, ct);
-        var started = await app.MissionConversations.StartAsync(projectFile, CreatePackage(), new ImmediateProgress(static _ => { }), ct);
+        var started = await origin.StartToolFreeAsync(CreatePackage(), new ImmediateProgress(static _ => { }), ct);
         await using var conversation = started.Conversation
-            ?? throw new InvalidOperationException(started.Error?.Message ?? "The Hands review project could not be opened.");
+            ?? throw new InvalidOperationException(started.Error?.Message ?? "The Hands review conversation could not be opened.");
         var turn = await conversation.RunTurnAsync(Guid.NewGuid(), input, static _ => { }, ct);
         return turn.FinalAnswer;
     }

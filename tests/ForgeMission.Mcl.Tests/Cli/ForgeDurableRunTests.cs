@@ -35,10 +35,8 @@ public sealed class ForgeDurableRunTests : IDisposable
     {
         var projectFile = await WriteProjectAsync("Review@1");
         using var host = new RunHost(_projectId);
-        await using var app = CreateApp(host);
 
-        var exit = await (Task<int>)RunTurn.Invoke(null,
-            [app, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", Array.Empty<string>(), "ghcr.io/katasec", false, CancellationToken.None])!;
+        var exit = await InvokeRunTurnAsync(host, projectFile);
 
         Assert.Equal(0, exit);
         var routes = host.Requests;
@@ -49,14 +47,38 @@ public sealed class ForgeDurableRunTests : IDisposable
     }
 
     [Fact]
+    public async Task The_hosted_reviewer_runs_tool_free_in_the_existing_project_and_returns_its_verdict()
+    {
+        var projectFile = await WriteProjectAsync("Review@1");
+        var declaration = await File.ReadAllBytesAsync(projectFile);
+        using var host = new RunHost(_projectId, reviewHands: true);
+        using var console = new ConsoleCapture();
+
+        var exit = await InvokeRunTurnAsync(host, projectFile);
+
+        Assert.Equal((0, "done\n"), (exit, console.Out));
+        Assert.Collection(host.Created,
+            primary => Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspace), (primary.ProjectId, primary.Launch.Profile)),
+            review => Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile)));
+        Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
+        var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
+        using var reviewInput = JsonDocument.Parse(reviewed.Text!);
+        Assert.Equal("write a file", reviewInput.RootElement.GetProperty("originalPrompt").GetString());
+        Assert.Equal("Read", reviewInput.RootElement.GetProperty("toolName").GetString());
+        Assert.Equal("secret.md", reviewInput.RootElement.GetProperty("arguments").GetProperty("file_path").GetString());
+        var result = Assert.IsType<SubmitMissionToolResultRequest>(host.HandsResult);
+        Assert.Single(host.Requests, route => route == "/api/SubmitMissionHandsResult");
+        Assert.Equal(MissionToolOutcome.DeniedByPolicy, result.Outcome);
+        Assert.Equal("The Hands request was judged irrelevant to the user prompt.", result.Reason);
+    }
+
+    [Fact]
     public async Task Any_mission_runs_and_an_old_missions_key_is_ignored()
     {
         var projectFile = await WriteProjectAsync("Other@1");
         using var host = new RunHost(_projectId);
-        await using var app = CreateApp(host);
 
-        var exit = await (Task<int>)RunTurn.Invoke(null,
-            [app, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", Array.Empty<string>(), "ghcr.io/katasec", false, CancellationToken.None])!;
+        var exit = await InvokeRunTurnAsync(host, projectFile);
 
         Assert.Equal(0, exit);
         Assert.Contains("/api/CreateMissionConversation", host.Requests);
@@ -169,13 +191,12 @@ public sealed class ForgeDurableRunTests : IDisposable
         string.Join("", error.Split('\n').Where(line => !line.StartsWith("error: file operation", StringComparison.Ordinal))
             .Select(line => line.Length == 0 ? "" : line + "\n"));
 
-    private async Task<int> RunTurnAsync(RunHost host, bool verbose = false, string[]? inputs = null)
-    {
-        var projectFile = await WriteProjectAsync("Review@1");
-        await using var app = CreateApp(host);
-        return await (Task<int>)RunTurn.Invoke(null,
-            [app, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", inputs ?? [], "ghcr.io/katasec", verbose, CancellationToken.None])!;
-    }
+    private async Task<int> RunTurnAsync(RunHost host, bool verbose = false, string[]? inputs = null) =>
+        await InvokeRunTurnAsync(host, await WriteProjectAsync("Review@1"), verbose, inputs);
+
+    private Task<int> InvokeRunTurnAsync(RunHost host, string projectFile, bool verbose = false, string[]? inputs = null) =>
+        (Task<int>)RunTurn.Invoke(null,
+            [host, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", inputs ?? [], "ghcr.io/katasec", verbose, CancellationToken.None])!;
 
     // forge run --input (Phase 76 decision 7): name=value is text; name=@file is the file. A text
     // file's contents become the input's text; a binary file is uploaded for an exec step. The prompt
@@ -238,32 +259,32 @@ public sealed class ForgeDurableRunTests : IDisposable
         return projectFile;
     }
 
-    private static IAsyncDisposable CreateApp(IHttpClientFactory host)
-    {
-        var appType = RunTurn.GetParameters()[0].ParameterType;
-        return (IAsyncDisposable)appType.GetMethod("Create")!.Invoke(null, [host, CancellationToken.None])!;
-    }
-
-    // A controlled Host for one run. The event stream sends a Hands request, then holds the turn
-    // open until the attachment claims it, so the claim proves the event reached the attachment.
-    // The turn's events (by default one reply, "done") follow, then the run completes.
+    // The primary run's stream holds its reply until the client handles the Hands request.
+    // When enabled, the reviewer has its own conversation and replies "irrelevant".
     private sealed class RunHost(Guid projectId,
-        IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)>? turnEvents = null)
+        IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)>? turnEvents = null,
+        bool reviewHands = false)
         : HttpMessageHandler, IHttpClientFactory
     {
         private readonly IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)> _turnEvents =
             turnEvents ?? [(ConversationEventKind.ParticipantMessage, "done", null)];
-        private readonly TaskCompletionSource _claimed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _handsHandled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock _gate = new();
         private readonly List<string> _requests = [];
-        private Guid _conversationId;
-        private Guid _attemptId;
+        private readonly Dictionary<Guid, StartedRun> _runs = [];
 
         public DurableMissionLaunch? Launch { get; private set; }
         public SubmitMissionTurnRequest? Submitted { get; private set; }
+        public SubmitMissionTurnRequest? ReviewSubmitted { get; private set; }
+        public SubmitMissionToolResultRequest? HandsResult { get; private set; }
         public Guid? UploadedCommandId { get; private set; }
 
-        public Guid ConversationId => _conversationId;
+        public Guid ConversationId { get; private set; }
+
+        public CreateMissionConversationRequest[] Created
+        {
+            get { lock (_gate) return [.. _runs.Values.Select(run => run.Create)]; }
+        }
 
         public List<string> Requests
         {
@@ -285,10 +306,12 @@ public sealed class ForgeDurableRunTests : IDisposable
             return route switch
             {
                 "/api/CreateMissionConversation" => Create(body),
-                "/api/GetConversation" => Json(new GetConversationResponse(Snapshot())),
+                "/api/GetConversation" => Snapshot(body),
                 "/api/SubmitMissionTurn" => Submit(body),
-                "/api/StreamConversationEvents" => Stream(),
-                "/api/ClaimMissionHandsWork" => Claim(),
+                "/api/StreamConversationEvents" => Stream(body),
+                "/api/ClaimMissionHandsWork" => Claim(body),
+                "/api/GetMissionHandsWork" when reviewHands => Work(body),
+                "/api/SubmitMissionHandsResult" when reviewHands => Result(body),
                 // Every other Hands route: the attachment waits for work.
                 _ => Raw("{\"status\":\"awaitingHands\"}"),
             };
@@ -296,10 +319,18 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         private HttpResponseMessage Create(string body)
         {
-            var created = JsonSerializer.Deserialize(body, ConversationContractsJsonContext.Default.CreateMissionConversationRequest)!;
-            Launch = created.Launch;
-            _conversationId = ConversationDeterministicIds.MissionConversation(created.CommandId);
-            return Json(new CreateMissionConversationResponse(_conversationId, 1, created.Launch));
+            var created = Read<CreateMissionConversationRequest>(body);
+            var id = ConversationDeterministicIds.MissionConversation(created.CommandId);
+            lock (_gate)
+            {
+                if (_runs.Count == 0)
+                {
+                    ConversationId = id;
+                    Launch = created.Launch;
+                }
+                _runs.Add(id, new StartedRun(id, created));
+            }
+            return Json(new CreateMissionConversationResponse(id, 1, created.Launch));
         }
 
         // ForgeAPI's reply to an upload: the reference bound to the command and input name.
@@ -314,45 +345,106 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         private HttpResponseMessage Submit(string body)
         {
-            Submitted = JsonSerializer.Deserialize(body, ConversationContractsJsonContext.Default.SubmitMissionTurnRequest);
-            _attemptId = Guid.NewGuid();
-            return Json(new SubmitMissionTurnResponse(_conversationId, Guid.NewGuid(), _attemptId, 2, ConversationRunStatus.Running));
+            var submitted = Read<SubmitMissionTurnRequest>(body);
+            var run = RunFor(submitted.ConversationId);
+            run.AttemptId = Guid.NewGuid();
+            if (run.Id == ConversationId)
+            {
+                Submitted = submitted;
+                if (reviewHands)
+                {
+                    using var arguments = JsonDocument.Parse("""{"file_path":"secret.md"}""");
+                    run.Tool = new(Guid.NewGuid(), run.Id, run.AttemptId, "Review", "Researcher", "read", "Read",
+                        arguments.RootElement.Clone());
+                }
+            }
+            else
+            {
+                ReviewSubmitted = submitted;
+            }
+            return Json(new SubmitMissionTurnResponse(run.Id, Guid.NewGuid(), run.AttemptId, 2, ConversationRunStatus.Running));
         }
 
-        private HttpResponseMessage Claim()
+        private HttpResponseMessage Claim(string body)
         {
-            _claimed.TrySetResult();
-            return Raw("{\"status\":\"awaitingHands\",\"reason\":\"nothing to claim in this test\"}");
+            if (reviewHands)
+            {
+                var claim = Read<ClaimMissionHandsWorkRequest>(body);
+                return Json(new ClaimMissionHandsWorkResponse(MissionHandsStatus.InFlight, null, RunFor(claim.ConversationId).Tool!.ToolRequestId));
+            }
+            _handsHandled.TrySetResult();
+            return Json(new ClaimMissionHandsWorkResponse(MissionHandsStatus.AwaitingHands, "nothing to claim in this test", null));
         }
 
-        private HttpResponseMessage Stream()
+        private HttpResponseMessage Work(string body)
         {
+            var query = Read<GetMissionHandsWorkRequest>(body);
+            var run = RunFor(query.ConversationId);
+            var attachment = new MissionHandsAttachment(run.Id, query.AttachmentId, query.ApplicationSessionId,
+                run.Create.Launch, DateTimeOffset.UtcNow);
+            return Json(new MissionHandsWorkItem(MissionHandsStatus.InFlight, attachment, run.Tool, 4));
+        }
+
+        private HttpResponseMessage Result(string body)
+        {
+            HandsResult = Read<SubmitMissionToolResultRequest>(body);
+            _handsHandled.TrySetResult();
+            return Json(new MissionHandsResult(MissionHandsStatus.Completed, 4));
+        }
+
+        private HttpResponseMessage Stream(string body)
+        {
+            var run = RunFor(Read<ReadConversationEventsRequest>(body).ConversationId);
             var pipe = new Pipe();
             _ = Task.Run(async () =>
             {
-                await WriteEventAsync(pipe.Writer, 3, ConversationEventKind.MissionHandsRequested, null, null, null);
-                // Without a claim the turn still ends, so the test fails on its assertion, not a hang.
-                await Task.WhenAny(_claimed.Task, Task.Delay(TimeSpan.FromSeconds(5)));
-                var sequence = 4L;
-                foreach (var (kind, text, reason) in _turnEvents)
-                    await WriteEventAsync(pipe.Writer, sequence++, kind, text, reason, null);
-                await WriteEventAsync(pipe.Writer, sequence, ConversationEventKind.RunStatus, null, null, ConversationRunStatus.Completed);
+                var sequence = 3L;
+                var primary = run.Id == ConversationId;
+                if (primary)
+                {
+                    await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsRequested, null, null, null, run.Tool);
+                    // The timeout lets the test fail on its assertions if the client does not handle the request.
+                    await Task.WhenAny(_handsHandled.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+                }
+                var events = primary ? _turnEvents : [(ConversationEventKind.ParticipantMessage, "irrelevant", null)];
+                foreach (var (kind, text, reason) in events)
+                    await WriteEventAsync(pipe.Writer, run, sequence++, kind, text, reason, null);
+                await WriteEventAsync(pipe.Writer, run, sequence, ConversationEventKind.RunStatus, null, null, ConversationRunStatus.Completed);
                 await pipe.Writer.CompleteAsync();
             });
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) };
         }
 
-        private async Task WriteEventAsync(PipeWriter writer, long sequence, ConversationEventKind kind, string? text,
-            string? reason, ConversationRunStatus? status)
+        private static async Task WriteEventAsync(PipeWriter writer, StartedRun run, long sequence, ConversationEventKind kind,
+            string? text, string? reason, ConversationRunStatus? status, MissionToolRequest? tool = null)
         {
-            var item = new ConversationEvent(Guid.NewGuid(), 1, _conversationId, _attemptId, sequence, kind,
-                ConversationParticipant.User, null, text, reason, null, status, DateTimeOffset.UtcNow);
+            var item = new ConversationEvent(tool?.ToolRequestId ?? Guid.NewGuid(), 1, run.Id, run.AttemptId, sequence, kind,
+                ConversationParticipant.User, null, text, reason, null, status, DateTimeOffset.UtcNow, MissionHandsRequest: tool);
             var json = JsonSerializer.Serialize(item, ConversationContractsJsonContext.Default.ConversationEvent);
             await writer.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"));
         }
 
-        private ConversationSnapshot Snapshot() => new(_conversationId, null, 1, ConversationRunStatus.Completed,
-            DateTimeOffset.UtcNow, ConversationPurpose.MissionConversation, projectId, Launch);
+        private HttpResponseMessage Snapshot(string body)
+        {
+            var run = RunFor(Read<GetConversationRequest>(body).ConversationId);
+            var snapshot = new ConversationSnapshot(run.Id, null, 1, ConversationRunStatus.Completed,
+                DateTimeOffset.UtcNow, ConversationPurpose.MissionConversation, projectId, run.Create.Launch);
+            return Json(new GetConversationResponse(snapshot));
+        }
+
+        private StartedRun RunFor(Guid conversationId)
+        {
+            lock (_gate) return _runs[conversationId];
+        }
+
+        private sealed record StartedRun(Guid Id, CreateMissionConversationRequest Create)
+        {
+            public Guid AttemptId { get; set; }
+            public MissionToolRequest? Tool { get; set; }
+        }
+
+        private static T Read<T>(string body) =>
+            (T)JsonSerializer.Deserialize(body, typeof(T), ConversationContractsJsonContext.Default)!;
 
         private static HttpResponseMessage Json<T>(T value) =>
             Raw(JsonSerializer.Serialize(value, typeof(T), ConversationContractsJsonContext.Default));
