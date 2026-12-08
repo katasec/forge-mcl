@@ -18,6 +18,10 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Resources/ReviewHandsRequest.md" LogicalName="ForgeMission.Cli.Resources.ReviewHandsRequest.md" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>forge</AssemblyName>
