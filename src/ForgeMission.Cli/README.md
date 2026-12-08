@@ -92,10 +92,11 @@ flowchart LR
   `--input` cannot name it. With any `--input`, the turn is submitted as named inputs through the
   Client (`UploadInputAsync`, then `RunTurnAsync` with `MissionNamedInputs`). Every value is checked
   before any network call.
-- **Hands:** Always attached by the Client when the conversation opens; there is no flag or
-  prompt. Agent experts may Read/Write/Edit inside the project's folders and nowhere else; terminal
-  tools are not granted. Path and symlink containment is Core's [`WorkspaceGuard`](../ForgeMission.Core/Tools/WorkspaceGuard.cs), used by the Hands workspace. Hands reports print on stderr
-  as `error: …`.
+- **Hands:** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
+  tool-free reviewer on the configured ForgeAPI to compare each claimed Hands request with the
+  original user prompt. A relevant verdict lets the request proceed to Bob, where Core's
+  [`WorkspaceGuard`](../ForgeMission.Core/Tools/WorkspaceGuard.cs) confines Read, Write, and Edit to
+  the project's declared folders. Hands reports print on stderr as `error: …`.
 - **Composition:** `Program` registers the commands; each command file wires existing owners. Provider and search behavior belong in
   [Chat Clients](../ForgeMission.ChatClients/README.md) and [Scout](../ForgeMission.Scout/README.md);
   OCI retrieval belongs in [Mission Registry](../ForgeMission.MissionRegistry/README.md).

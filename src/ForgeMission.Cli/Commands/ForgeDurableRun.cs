@@ -16,7 +16,8 @@ internal static class ForgeDurableRun
     {
         if (PlatformLogin.SignedInPlatform() is not { } platform) return 1;
 
-        await using var app = ApplicationComposition.Create(clients, ct);
+        var reviewer = new HostedHandsReviewer(clients);
+        await using var app = ApplicationComposition.CreateWithHandsReview(clients, ct, reviewer.ReviewAsync);
         try
         {
             return await RunTurnAsync(app, Path.GetFullPath(projectPath), selector, prompt, inputs, ociBase, verbose, ct);
