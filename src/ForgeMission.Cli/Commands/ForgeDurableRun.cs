@@ -16,11 +16,9 @@ internal static class ForgeDurableRun
     {
         if (PlatformLogin.SignedInPlatform() is not { } platform) return 1;
 
-        var reviewer = new HostedHandsReviewer(clients);
-        await using var app = ApplicationComposition.CreateWithHandsReview(clients, ct, reviewer.ReviewAsync);
         try
         {
-            return await RunTurnAsync(app, Path.GetFullPath(projectPath), selector, prompt, inputs, ociBase, verbose, ct);
+            return await RunTurnAsync(clients, Path.GetFullPath(projectPath), selector, prompt, inputs, ociBase, verbose, ct);
         }
         // The caller's own cancellation propagates; every other failure is one error line.
         catch (Exception failure) when (!ct.IsCancellationRequested)
@@ -30,9 +28,11 @@ internal static class ForgeDurableRun
         }
     }
 
-    private static async Task<int> RunTurnAsync(ApplicationComposition app, string projectFile, string selector,
+    private static async Task<int> RunTurnAsync(IHttpClientFactory clients, string projectFile, string selector,
         string prompt, IReadOnlyList<string> inputValues, string ociBase, bool verbose, CancellationToken ct)
     {
+        var reviewer = new HostedHandsReviewer();
+        await using var app = ApplicationComposition.CreateWithHandsReview(clients, ct, reviewer.ReviewAsync);
         var inputs = RunInputs.Parse(inputValues, Directory.GetCurrentDirectory());
         var package = await app.MissionConversations.PrepareSelectedPackageAsync(
             selector, Directory.GetCurrentDirectory(), ociBase, ct);
@@ -41,6 +41,7 @@ internal static class ForgeDurableRun
         var started = await app.MissionConversations.StartAsync(projectFile, package, report, ct);
         await using var conversation = started.Conversation
             ?? throw new InvalidOperationException(started.Error?.Message ?? "The project could not be opened.");
+        reviewer.Bind(conversation);
 
         var commandId = Guid.NewGuid();
         var turn = inputs.Count == 0
