@@ -444,6 +444,7 @@ Critics and reviewers that find issues always pass their output downstream — t
 | [`loop-demo-naive`](loop-demo-naive/) | Same question, no retry — shows the contrast |
 | [`when-routing`](when-routing/) | `when()` — classifier routes to the right specialist |
 | [`parallel-synthesis`](parallel-synthesis/) | `parallel {}` — three independent analysts, one synthesiser |
+| [`dotnet-deslop`](dotnet-deslop/) | Stage 1 .NET cleanup discovery and one-carve handoff |
 | [`rule-gate-demo`](rule-gate-demo/) | `kind: rule` — deterministic gate with loop feedback |
 | [`sdlc-agent`](sdlc-agent/) | Mission composition — sub-missions as steps |
 
