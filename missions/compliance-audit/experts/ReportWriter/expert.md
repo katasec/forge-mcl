@@ -3,9 +3,7 @@ name: ReportWriter
 input: Risk score, control scores, and analyst gap analysis
 output: Formal compliance audit report
 inputKeys:
-  risk_score: float
-  controls_found: float
-  gap_analysis: string
+  - gap_analysis: string
 ---
 
 You are a technical report writer. Produce a formal compliance audit report.

@@ -29,7 +29,6 @@ public class OnnxExpertRunner : IExpertRunner
         }
         catch (OnnxRuntimeException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
         ct.ThrowIfCancellationRequested();
-        context[expert.OutputKey] = (double)score;
 
         var threshold  = float.Parse(expert.Threshold, CultureInfo.InvariantCulture);
         var exceeded   = score > threshold;
@@ -40,16 +39,22 @@ public class OnnxExpertRunner : IExpertRunner
             ? string.Create(CultureInfo.InvariantCulture, $"Anomaly score {score:F4} exceeds threshold {threshold}")
             : null;
 
-        return new StepEnvelope(score.ToString("F4", CultureInfo.InvariantCulture), status, reason);
+        return new StepEnvelope(score.ToString("F4", CultureInfo.InvariantCulture), status, reason)
+        {
+            StructuredValues = (expert.OutputKeys ?? []).ToDictionary(field => field.Key,
+                field => (expert.InputKeys ?? []).Any(input => input.Key == field.Key)
+                    ? context[field.Key]
+                    : (object)(double)score, StringComparer.Ordinal),
+        };
     }
 
     private static float[] ReadFeatures(ExpertDefinition expert, Dictionary<string, object> context)
     {
-        var inputs = expert.Inputs ?? [];
+        var inputs = expert.InputKeys ?? [];
         var features = new float[inputs.Count];
         for (var i = 0; i < inputs.Count; i++)
         {
-            var key = inputs[i];
+            var key = inputs[i].Key;
             if (!context.TryGetValue(key, out var raw))
                 throw new InvalidOperationException($"ONNX feature '{key}' not found in context. Ensure a prior step writes it.");
             features[i] = Convert.ToSingle(raw, CultureInfo.InvariantCulture);

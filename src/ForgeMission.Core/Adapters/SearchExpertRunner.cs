@@ -7,8 +7,8 @@ namespace ForgeMission.Core.Adapters;
 /// <summary>
 /// The <c>kind: search</c> expert — a native primitive that performs live-internet retrieval via Scout's
 /// <see cref="IWebSearch"/>. Reads the query from context (<c>query</c>, set by a <c>(query: …)</c> step
-/// binding, falling back to <c>output</c>), calls the configured backend, and publishes the results as
-/// named context keys the way <c>json_extract</c> does — <c>search_results</c> (the retrieved text) and
+/// binding, falling back to <c>output</c>), calls the configured backend, and returns declared results
+/// for <c>search_results</c> (the retrieved text) and
 /// <c>search_sources</c> (newline-joined source URLs) — so a downstream <c>llm</c> expert can template
 /// <c>{{search_results}}</c> / <c>{{search_sources}}</c>.
 /// <para>Depends only on the <see cref="IWebSearch"/> abstraction — the backend (currently Grok) is
@@ -29,13 +29,14 @@ public sealed class SearchExpertRunner(IWebSearch search) : IExpertRunner
 
         var result = await search.SearchAsync(new WebSearchRequest(query), ct);
 
-        // Publish retrieval into context (the json_extract pattern) for downstream {{search_results}} / {{search_sources}}.
-        context["search_results"] = result.Answer ?? string.Empty;
-        context["search_sources"] = result.Sources.Count > 0
-            ? string.Join('\n', result.Sources.Select(s => s.Url))
-            : string.Empty;
-
-        return new StepEnvelope(result.Answer ?? string.Empty);
+        var answer = result.Answer ?? string.Empty;
+        var values = (expert.OutputKeys ?? []).ToDictionary(field => field.Key, field => field.Key switch
+        {
+            "search_results" => answer,
+            "search_sources" => string.Join('\n', result.Sources.Select(source => source.Url)),
+            _ => context[field.Key],
+        }, StringComparer.Ordinal);
+        return new StepEnvelope(answer) { StructuredValues = values };
     }
 
     private static string? Resolve(Dictionary<string, object> context, string key) =>

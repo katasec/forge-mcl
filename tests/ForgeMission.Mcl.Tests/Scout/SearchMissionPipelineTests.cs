@@ -21,7 +21,6 @@ public class SearchMissionPipelineTests
         """
         mission SearchAgent(goal) = {
             SearchRouter
-            -> ExtractRoute
             -> WebSearch(query: search_query) when(search_needed: "yes")
             -> GroundedAnswer when(search_needed: "yes")
             -> DirectAnswer when(else)
@@ -30,9 +29,8 @@ public class SearchMissionPipelineTests
 
     private static Dictionary<string, ExpertDefinition> Experts() => new(StringComparer.Ordinal)
     {
-        ["SearchRouter"]   = new("SearchRouter",   "goal",        "route json", "", Kind: "llm"),
-        ["ExtractRoute"]   = new("ExtractRoute",   "route json",  "keys",       "", Kind: "json_extract"),
-        ["WebSearch"]      = new("WebSearch",      "query",       "results",    "", Kind: "search"),
+        ["SearchRouter"]   = new("SearchRouter",   "goal",        "route json", "", Kind: "llm", OutputKeys: [new("search_needed", "string"), new("search_query", "string")]),
+        ["WebSearch"]      = new("WebSearch",      "query",       "results",    "", Kind: "search", OutputKeys: [new("search_results", "string"), new("search_sources", "string")]),
         ["GroundedAnswer"] = new("GroundedAnswer", "goal+search", "answer",     "", Kind: "llm"),
         ["DirectAnswer"]   = new("DirectAnswer",   "goal",        "answer",     "", Kind: "llm"),
     };
@@ -121,7 +119,7 @@ public class SearchMissionPipelineTests
         // The search branch: classify → route → search → grounded answer. DirectAnswer's when(else)
         // never fires, so no start for it — progress narrates only the path actually taken.
         Assert.Equal(
-            [("SearchRouter", "llm"), ("ExtractRoute", "json_extract"), ("WebSearch", "search"), ("GroundedAnswer", "llm")],
+            [("SearchRouter", "llm"), ("WebSearch", "search"), ("GroundedAnswer", "llm")],
             starts);
     }
 
@@ -133,10 +131,10 @@ public class SearchMissionPipelineTests
         var context = new Dictionary<string, object>(StringComparer.Ordinal) { ["query"] = "starlink launch" };
 
         var envelope = await new SearchExpertRunner(web)
-            .RunAsync(new ExpertDefinition("WebSearch", "query", "results", "", Kind: "search"), context);
+            .RunAsync(new ExpertDefinition("WebSearch", "query", "results", "", Kind: "search", OutputKeys: [new("search_results", "string"), new("search_sources", "string")]), context);
 
         Assert.Equal("LIVE DATA for 'starlink launch'", envelope.Text);
-        Assert.Equal("LIVE DATA for 'starlink launch'", context["search_results"]);
-        Assert.Equal("https://example.com/a", context["search_sources"]);
+        Assert.Equal("LIVE DATA for 'starlink launch'", envelope.StructuredValues!["search_results"]);
+        Assert.Equal("https://example.com/a", envelope.StructuredValues!["search_sources"]);
     }
 }

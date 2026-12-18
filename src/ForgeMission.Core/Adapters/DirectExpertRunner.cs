@@ -19,7 +19,8 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
         // GetResponseAsync<StepEnvelope>, whose derived schema is rejected by Anthropic. Deserialize
         // via the source-gen context (AOT-safe); a non-judge falls back to the raw text if the model
         // returns non-JSON, while a judge reply that is not a verdict fails (see JudgeVerdict).
-        var options = new ChatOptions { ResponseFormat = _stepFormat };
+        var structured = expert.OutputKeys is not null && !expert.IsJudge;
+        var options = new ChatOptions { ResponseFormat = structured ? null : _stepFormat };
 
         // Tool-capable agent expert: the PipelineRunner put the root tools in the bag for this step
         // only. Free-form reply instead of the forced envelope — the model must be able to answer
@@ -38,6 +39,8 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
                 .OfType<TextContent>().Select(c => c.Text).FirstOrDefault() ?? string.Empty;
             return new StepEnvelope(text);
         }
+
+        if (structured) return new StepEnvelope(response.Text);
 
         // Non-judge experts always continue the pipeline — enforce pass regardless of LLM output.
         return expert.IsJudge

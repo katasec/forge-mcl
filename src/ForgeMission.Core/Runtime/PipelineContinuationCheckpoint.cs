@@ -36,15 +36,26 @@ internal sealed record PipelineStepLogEntry(
     string? Reason,
     IReadOnlyDictionary<string, PipelineLoggedValue> Writes);
 
-/// <summary>A step-written context value, typed so a double replays as a double.</summary>
-internal sealed record PipelineLoggedValue(string? Text, double? Number)
+/// <summary>A step-written value, preserving its data type for replay.</summary>
+internal sealed record PipelineLoggedValue(string? Text, double? Number, long? Integer = null,
+    bool? Boolean = null, JsonElement? Json = null)
 {
-    public object ToContextValue() => Number is { } number ? number : Text ?? string.Empty;
+    public object ToContextValue()
+    {
+        if (Integer is { } integer) return integer;
+        if (Number is { } number) return number;
+        if (Boolean is { } boolean) return boolean;
+        if (Json is { } json) return json;
+        return Text ?? string.Empty;
+    }
 
     public static PipelineLoggedValue? From(object value) => value switch
     {
         string text => new PipelineLoggedValue(text, null),
         double number => new PipelineLoggedValue(null, number),
+        long integer => new PipelineLoggedValue(null, null, Integer: integer),
+        bool boolean => new PipelineLoggedValue(null, null, Boolean: boolean),
+        JsonElement json => new PipelineLoggedValue(null, null, Json: json),
         _ => null,
     };
 }

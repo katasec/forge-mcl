@@ -1,18 +1,14 @@
 version: 1
 experts:
-  ExtractFeatures:
-    source: experts
-    path: experts/ExtractFeatures/expert.md
-    hash: b9721bb5a499d8bfb7ffb73b0e6a08653dcd230a4787a743a256f7ae5fdd62ee
   LLMAnalyst:
     source: experts
     path: experts/LLMAnalyst/expert.md
-    hash: a0cbf92d65f7c9283324fc2c5154c49d3efda27ed2252006e74814615b6978bc
+    hash: f03b60fbb18b18c1030ec9b2095bccea693dcd488bcfda61e9e86c383f7e92d1
   LLMInterpreter:
     source: experts
     path: experts/LLMInterpreter/expert.md
-    hash: ee5eb91498becc59123d6ebd2ff362eeeb84ac0bb69826d00d5478e069649116
+    hash: fe5dd36f456aefe5c9a75455d330e631fea4b1a71f7f16a34b667dc249e95cd1
   Scorer:
     source: experts
     path: experts/Scorer/expert.md
-    hash: 39d4332d32e9a8567a9d7c7d1e64cefed7e11f03c345c72135780ef0386f8f20
+    hash: 964d9d7763431c84301bc11e9d4d10b5b40795b95ee9658e42855ce6b3b11df1

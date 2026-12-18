@@ -1,6 +1,5 @@
-mission AnalyseSentiment = {
+mission AnalyseSentiment(text) = {
     SentimentAnalyser
-    -> VerdictExtractor
     -> SummaryWriter
 }
 

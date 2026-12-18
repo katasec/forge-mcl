@@ -7,24 +7,25 @@ public class ExpertLoaderTests : IDisposable
 {
     [Theory]
     [InlineData("string", true)]
-    [InlineData("double", false)]
+    [InlineData("float", true)]
+    [InlineData("object", false)]
     public void Immutable_diagnostics_recognize_declared_string_parameters(string type, bool valid)
     {
-        var markdown = $"---\nname: Reader\ninput: text\noutput: text\ninputKeys:\n  goal: {type}\n---\nRead.";
+        var markdown = $"---\nname: Reader\ninput: text\noutput: text\ninputKeys:\n  - goal: {type}\n---\nRead.";
         var expert = ExpertLoader.ParseContent("not-on-disk/Reader/expert.md", markdown);
         var ast = MclParser.Parse("mission Root(goal) = { Reader }");
         var definitions = new Dictionary<string, ExpertDefinition> { ["Reader"] = expert };
         var sources = new Dictionary<string, string> { ["Reader"] = markdown };
-        if (valid) MissionValidator.Validate(ast, definitions, contractErrorsAreFatal: true, expertMarkdownByName: sources);
+        if (valid) MissionValidator.Validate(ast, definitions, expertMarkdownByName: sources);
         else
         {
             var error = Assert.Throws<AggregateExpertLoadException>(() =>
-                MissionValidator.Validate(ast, definitions, contractErrorsAreFatal: true, expertMarkdownByName: sources));
+                MissionValidator.Validate(ast, definitions, expertMarkdownByName: sources));
             Assert.Contains("MCL012", error.Errors.Single().Message);
             Assert.Equal(6, error.Errors.Single().Line);
         }
         Assert.Throws<ExpertLoadException>(() => MissionValidator.Validate(ast, definitions,
-            contractErrorsAreFatal: true, expertMarkdownByName: new Dictionary<string, string>()));
+            expertMarkdownByName: new Dictionary<string, string>()));
     }
     private readonly string _dir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
 
@@ -389,8 +390,8 @@ public class ExpertLoaderTests : IDisposable
 
     private static string OnnxExpertMarkdown(
         string? model     = "./models/iso.onnx",
-        string? inputs    = "[cpu, mem]",
-        string? outputKey = "score",
+        string? inputKeys = "[{cpu: float}, {mem: float}]",
+        string? outputKeys = "[{score: float}]",
         string? threshold = "0.85") =>
         $"""
         ---
@@ -399,8 +400,8 @@ public class ExpertLoaderTests : IDisposable
         output: Anomaly score
         kind: onnx
         {(model     is not null ? $"model: {model}"         : "")}
-        {(inputs    is not null ? $"inputs: {inputs}"       : "")}
-        {(outputKey is not null ? $"outputKey: {outputKey}" : "")}
+        {(inputKeys is not null ? $"inputKeys: {inputKeys}"       : "")}
+        {(outputKeys is not null ? $"outputKeys: {outputKeys}" : "")}
         {(threshold is not null ? $"threshold: {threshold}" : "")}
         ---
         Detect anomalies.
@@ -414,15 +415,15 @@ public class ExpertLoaderTests : IDisposable
         var def = experts["AnomalyDetector"];
         Assert.Equal("onnx", def.Kind, ignoreCase: true);
         Assert.Equal("./models/iso.onnx", def.Model);
-        Assert.Equal(["cpu", "mem"], def.Inputs);
-        Assert.Equal("score", def.OutputKey);
+        Assert.Equal(["cpu", "mem"], def.InputKeys!.Select(field => field.Key));
+        Assert.Equal(new("score", "float"), Assert.Single(def.OutputKeys!));
         Assert.Equal("0.85", def.Threshold);
     }
 
     [Theory]
     [InlineData("model")]
-    [InlineData("inputs")]
-    [InlineData("outputKey")]
+    [InlineData("inputKeys")]
+    [InlineData("outputKeys")]
     [InlineData("threshold")]
     public void OnnxExpert_MissingRequiredField_ThrowsNamingIt(string field)
     {
@@ -434,8 +435,8 @@ public class ExpertLoaderTests : IDisposable
     private static string OnnxExpertMarkdownWithout(string field) => field switch
     {
         "model"     => OnnxExpertMarkdown(model: null),
-        "inputs"    => OnnxExpertMarkdown(inputs: null),
-        "outputKey" => OnnxExpertMarkdown(outputKey: null),
+        "inputKeys"    => OnnxExpertMarkdown(inputKeys: null),
+        "outputKeys" => OnnxExpertMarkdown(outputKeys: null),
         "threshold" => OnnxExpertMarkdown(threshold: null),
         _ => throw new ArgumentOutOfRangeException(nameof(field), field, null),
     };
@@ -443,14 +444,14 @@ public class ExpertLoaderTests : IDisposable
     // ---------------------------------------------------------------------------
     // kind:exec validation (Spoke 5)
 
-    private static string ExecExpertMarkdown(string command, string args = "") => $"""
+    private static string ExecExpertMarkdown(string command, string args = "") => $$"""
         ---
         name: StaticAnalyser
         kind: exec
-        command: {command}
-        {(string.IsNullOrEmpty(args) ? "" : $"args: [{args}]")}
-        inputs: [repo_path]
-        outputKey: findings
+        command: {{command}}
+        {{(string.IsNullOrEmpty(args) ? "" : $"args: [{args}]")}}
+        inputKeys: [{repo_path: string}]
+        outputKeys: [{findings: string}]
         input: RepoPath
         output: Findings
         ---
@@ -459,7 +460,7 @@ public class ExpertLoaderTests : IDisposable
         """;
 
     private static string TimedExecExpertMarkdown(string timeout) =>
-        $"---\nname: Timed\nkind: exec\ncommand: echo\ninputs: [x]\noutputKey: y\ninput: A\noutput: B\ntimeout: {timeout}\n---\nRun.";
+        $"---\nname: Timed\nkind: exec\ncommand: echo\ninputKeys: [{{x: string}}]\noutputKeys: [{{y: string}}]\ninput: A\noutput: B\ntimeout: {timeout}\n---\nRun.";
 
     [Theory]
     [InlineData("30s", "30s")]
@@ -517,48 +518,56 @@ public class ExpertLoaderTests : IDisposable
     [Fact]
     public void ContextKeys_MatchingTypes_NoWarning()
     {
-        WriteDirExpert("StepA", ExpertWithKeys("StepA", outputKeys: "  score: float"));
-        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys:  "  score: float"));
+        WriteDirExpert("StepA", ExpertWithKeys("StepA", outputKeys: "  - score: float"));
+        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys:  "  - score: float"));
 
         var ast      = MclParser.Parse("mission M = { StepA -> StepB }");
         var experts  = new ExpertLoader(_dir).LoadAll();
-        var warnings = new StringWriter();
-
-        MissionValidator.Validate(ast, experts, warnings);
-
-        Assert.Empty(warnings.ToString());
+        MissionValidator.Validate(ast, experts);
     }
 
-    [Fact]
-    public void ContextKeys_TypeMismatch_EmitsWarningMCL012()
+    [Theory]
+    [InlineData("float", "string")]
+    [InlineData("string", "float")]
+    public void ContextKeys_TypeMismatch_ReportsMCL012(string output, string input)
     {
-        WriteDirExpert("StepA", ExpertWithKeys("StepA", outputKeys: "  score: float"));
-        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys:  "  score: string"));
+        WriteDirExpert("StepA", ExpertWithKeys("StepA", outputKeys: $"  - score: {output}"));
+        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys: $"  - score: {input}"));
 
         var ast      = MclParser.Parse("mission M = { StepA -> StepB }");
         var experts  = new ExpertLoader(_dir).LoadAll();
-        var warnings = new StringWriter();
+        var errors = Assert.Throws<AggregateExpertLoadException>(() => MissionValidator.Validate(ast, experts));
 
-        MissionValidator.Validate(ast, experts, warnings);
-
-        Assert.Contains("MCL012", warnings.ToString());
-        Assert.Contains("score", warnings.ToString());
+        Assert.Contains("MCL012", Assert.Single(errors.Errors).Message);
+        Assert.Contains("score", Assert.Single(errors.Errors).Message);
     }
 
     [Fact]
-    public void ContextKeys_MissingUpstreamKey_EmitsWarningMCL011()
+    public void ContextKeys_MissingUpstreamKey_ReportsMCL011()
     {
         WriteDirExpert("StepA", ExpertWithKeys("StepA"));
-        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys: "  score: float"));
+        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys: "  - score: float"));
 
         var ast      = MclParser.Parse("mission M = { StepA -> StepB }");
         var experts  = new ExpertLoader(_dir).LoadAll();
-        var warnings = new StringWriter();
+        var errors = Assert.Throws<AggregateExpertLoadException>(() => MissionValidator.Validate(ast, experts));
 
-        MissionValidator.Validate(ast, experts, warnings);
+        Assert.Contains("MCL011", Assert.Single(errors.Errors).Message);
+        Assert.Contains("score", Assert.Single(errors.Errors).Message);
+    }
 
-        Assert.Contains("MCL011", warnings.ToString());
-        Assert.Contains("score", warnings.ToString());
+    [Fact]
+    public void ContextKeys_PlainStepClearsDeclaredPipeFields()
+    {
+        WriteDirExpert("StepA", ExpertWithKeys("StepA", outputKeys: "  - score: float"));
+        WriteDirExpert("InterveningText", ExpertWithKeys("InterveningText"));
+        WriteDirExpert("StepB", ExpertWithKeys("StepB", inputKeys: "  - score: float"));
+
+        var ast = MclParser.Parse("mission M = { StepA -> InterveningText -> StepB }");
+        var experts = new ExpertLoader(_dir).LoadAll();
+        var error = Assert.Throws<AggregateExpertLoadException>(() => MissionValidator.Validate(ast, experts));
+
+        Assert.Contains("MCL011", Assert.Single(error.Errors).Message);
     }
 
     [Fact]
@@ -569,19 +578,15 @@ public class ExpertLoaderTests : IDisposable
 
         var ast      = MclParser.Parse("mission M = { StepA -> StepB }");
         var experts  = new ExpertLoader(_dir).LoadAll();
-        var warnings = new StringWriter();
-
-        MissionValidator.Validate(ast, experts, warnings);
-
-        Assert.Empty(warnings.ToString());
+        MissionValidator.Validate(ast, experts);
     }
 
     [Fact]
-    public void ContextKeys_ParallelBlock_UpstreamKeysAvailable()
+    public void ContextKeys_ParallelBlock_DoesNotAdvertiseFlatFields()
     {
-        WriteDirExpert("StepA",  ExpertWithKeys("StepA",  outputKeys: "  score: float"));
-        WriteDirExpert("StepB",  ExpertWithKeys("StepB",  outputKeys: "  label: string"));
-        WriteDirExpert("StepC",  ExpertWithKeys("StepC",  inputKeys:  "  score: float\n  label: string"));
+        WriteDirExpert("StepA",  ExpertWithKeys("StepA",  outputKeys: "  - score: float"));
+        WriteDirExpert("StepB",  ExpertWithKeys("StepB",  outputKeys: "  - label: string"));
+        WriteDirExpert("StepC",  ExpertWithKeys("StepC",  inputKeys:  "  - score: float\n  - label: string"));
 
         var ast = MclParser.Parse("""
             mission M = {
@@ -590,11 +595,9 @@ public class ExpertLoaderTests : IDisposable
             }
             """);
         var experts  = new ExpertLoader(_dir).LoadAll();
-        var warnings = new StringWriter();
-
-        MissionValidator.Validate(ast, experts, warnings);
-
-        Assert.Empty(warnings.ToString());
+        var error = Assert.Throws<AggregateExpertLoadException>(() => MissionValidator.Validate(ast, experts));
+        Assert.Equal(2, error.Errors.Count);
+        Assert.All(error.Errors, issue => Assert.Contains("MCL011", issue.Message));
     }
 
     [Fact]

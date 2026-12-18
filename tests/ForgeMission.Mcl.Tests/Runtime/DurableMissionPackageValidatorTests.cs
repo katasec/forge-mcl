@@ -51,8 +51,8 @@ public class DurableMissionPackageValidatorTests
     [Fact]
     public void Construction_selects_parameterless_root_and_only_reachable_declared_names()
     {
-        var reader = Resolved("Reader", "exec", "command: python3\ninputs: [source_file, mode, token_count, output_dir]\noutputKey: text");
-        var unused = Resolved("Unused", "llm", "inputs: [unused]");
+        var reader = Resolved("Reader", "exec", "command: python3\ninputKeys: [{source_file: string}, {mode: string}, {token_count: string}, {output_dir: string}]\noutputKeys: [{text: string}]");
+        var unused = Resolved("Unused", "llm", "inputKeys: [{unused: string}]");
         var source = "let mode = \"text\"\nmission Root = { Child }\nmission Child = { Reader }";
         Assert.True(DurableMissionPackageValidator.TryCreate(source, [reader, unused], [], out var package, out var reason), reason);
         Assert.Equal("", package!.RootInputName);
@@ -138,10 +138,10 @@ public class DurableMissionPackageValidatorTests
     {
         var experts = new[] {
             Resolved("Llm"), Resolved("Rule", "rule", "check: true"),
-            Resolved("Extract", "json_extract"), Resolved("Exec", "exec", "command: arbitrary-command\ninputs: [message]\noutputKey: text"),
-            Resolved("Onnx", "onnx", "model: ../../models/identity.onnx\ninputs: [score]\noutputKey: result\nthreshold: 0.5"),
+            Resolved("Exec", "exec", "command: arbitrary-command\ninputKeys: [{message: string}]\noutputKeys: [{score: float}]"),
+            Resolved("Onnx", "onnx", "model: ../../models/identity.onnx\ninputKeys: [{score: float}]\noutputKeys: [{result: float}]\nthreshold: 0.5"),
             Resolved("Http", "http", "endpoint: https://example.invalid/"), Resolved("Search", "search") };
-        var source = "mission Root(message) = { Llm -> Rule -> Extract -> Exec -> Onnx -> Http -> Search }";
+        var source = "mission Root(message) = { Llm -> Rule -> Exec -> Onnx -> Http -> Search }";
         Assert.True(DurableMissionPackageValidator.TryCreate(source, experts, [Asset("models/identity.onnx", [1])], out var package, out var reason), reason);
         Assert.False(DurableMissionPackageValidator.TryValidate(Rehash(package! with { Assets = [] }), out _, out _));
         Assert.False(DurableMissionPackageValidator.TryCreate("mission Root = { Unknown }", [Resolved("Unknown", "future")], [], out _, out _));

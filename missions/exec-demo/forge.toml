@@ -6,3 +6,6 @@ apiKey   = env("MCL_API_KEY")
 [execution]
 backend        = "process"
 defaultTimeout = "30s"
+
+[package]
+assets = ["experts/CodeAnalyser/analyse.py"]

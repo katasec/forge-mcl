@@ -3,12 +3,17 @@ name: SummaryWriter
 kind: llm
 input: Reasoning narrative and structured verdict fields
 output: One-paragraph summary for a non-technical reader
+inputKeys:
+  - reasoning: string
+  - sentiment: string
+  - score: float
+  - signals: array
 ---
 
 You are a report writer. Write a single plain-English paragraph for a non-technical reader.
 
 Reasoning from the analyst:
-{{output}}
+{{reasoning}}
 
 Structured verdict:
 - Sentiment: {{sentiment}}

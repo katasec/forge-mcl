@@ -23,8 +23,8 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
             ("Missing required frontmatter field 'input' in expert.md", 1, 0, 3),
             ("Missing required frontmatter field 'output' in expert.md", 1, 0, 3),
             ("Expert 'X' has kind:onnx but is missing required field 'model'.", 2, 0, 4),
-            ("Expert 'X' has kind:onnx but is missing required field 'inputs'.", 2, 0, 4),
-            ("Expert 'X' has kind:onnx but is missing required field 'outputKey'.", 2, 0, 4),
+            ("Expert 'X' has kind:onnx but is missing required field 'inputKeys'.", 2, 0, 4),
+            ("Expert 'X' has kind:onnx but is missing required field 'outputKeys'.", 2, 0, 4),
             ("Expert 'X' has kind:onnx but is missing required field 'threshold'.", 2, 0, 4),
         ], errors);
     }
@@ -35,7 +35,7 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
         var errors = ParseErrors("dir/Runner/expert.md", "---\nname: Runner\ninput: a\noutput: b\nkind: EXEC\n---\n");
 
         Assert.Equal(
-            [("Expert 'Runner' has unknown kind 'EXEC'. Allowed kinds: llm, rule, json_extract, exec, onnx, http, search.", 5, 0, 4)],
+            [("Expert 'Runner' has unknown kind 'EXEC'. Allowed kinds: llm, rule, exec, onnx, http, search.", 5, 0, 4)],
             errors);
     }
 
@@ -45,7 +45,7 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
         var errors = ParseErrors("dir/Runner/expert.md", "---\nname: Runner\ninput: a\noutput: b\nkind: shell\n---\n");
 
         Assert.Equal(
-            [("Expert 'Runner' has unknown kind 'shell'. Allowed kinds: llm, rule, json_extract, exec, onnx, http, search.", 5, 0, 4)],
+            [("Expert 'Runner' has unknown kind 'shell'. Allowed kinds: llm, rule, exec, onnx, http, search.", 5, 0, 4)],
             errors);
     }
 
@@ -70,8 +70,8 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
 
     [Theory]
     // Unclosed '[' followed by another key: the YAML parser has no message of its own here.
-    [InlineData("---\nname: X\ninput: a\noutput: b\ninputs: [a, b\nrole: r\n---\n",
-        "syntax error", 5, 9)]
+    [InlineData("---\nname: X\ninput: a\noutput: b\ninputKeys: [a,b\nrole: r\n---\n",
+        "syntax error", 5, 12)]
     // Unclosed '[' where a string is expected: the parser's own complaint, at the '['.
     [InlineData("---\nname: [X\n---\n",
         "While parsing a flow sequence, did not find expected ',' or ']'.", 2, 6)]
@@ -92,27 +92,27 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
     [Fact]
     public void Validate_reports_MCL011_and_MCL012_in_key_order_at_key_positions()
     {
-        WriteExpert("StepA", "---\nname: StepA\ninput: x\noutput: y\noutputKeys:\n  score: float\n---\nA.");
-        WriteExpert("StepB", "---\nname: StepB\ninput: x\noutput: y\ninputKeys:\n  missing: string\n  score: string\n---\nB.");
+        WriteExpert("StepA", "---\nname: StepA\ninput: x\noutput: y\noutputKeys:\n  - score: float\n---\nA.");
+        WriteExpert("StepB", "---\nname: StepB\ninput: x\noutput: y\ninputKeys:\n  - missing: string\n  - score: string\n---\nB.");
 
         var errors = ValidateErrors("mission M = { StepA -> StepB }");
 
         Assert.Equal(
         [
-            ("MCL011: expert 'StepB' in mission 'M' declares inputKey 'missing: string' but no upstream expert declares this outputKey.", 6, 2, 9),
-            ("MCL012: expert 'StepB' in mission 'M' expects 'score: string' but upstream declares 'score: float'.", 7, 2, 7),
+            ("MCL011: expert 'StepB' in mission 'M' declares inputKey 'missing: string' but no upstream expert declares this outputKey.", 6, 4, 11),
+            ("MCL012: expert 'StepB' in mission 'M' expects 'score: string' but upstream declares 'score: float'.", 7, 4, 9),
         ], errors);
     }
 
     [Fact]
     public void Validate_finds_key_after_blank_crlf_line_in_on_disk_frontmatter()
     {
-        WriteExpert("StepB", "---\r\nname: StepB\r\ninput: x\r\noutput: y\r\ninputKeys:\r\n\r\n  missing: string\r\n---\r\nB.");
+        WriteExpert("StepB", "---\r\nname: StepB\r\ninput: x\r\noutput: y\r\ninputKeys:\r\n\r\n  - missing: string\r\n---\r\nB.");
 
         var errors = ValidateErrors("mission M = { StepB }");
 
         Assert.Equal(
-            [("MCL011: expert 'StepB' in mission 'M' declares inputKey 'missing: string' but no upstream expert declares this outputKey.", 7, 2, 9)],
+            [("MCL011: expert 'StepB' in mission 'M' declares inputKey 'missing: string' but no upstream expert declares this outputKey.", 7, 4, 11)],
             errors);
     }
 
@@ -126,7 +126,7 @@ public class ExpertLoaderDiagnosticsCharacterizationTests : IDisposable
     {
         var experts = new ExpertLoader(_dir).LoadAll();
         var aggregate = Assert.Throws<AggregateExpertLoadException>(() =>
-            MissionValidator.Validate(MclParser.Parse(mission), experts, contractErrorsAreFatal: true));
+            MissionValidator.Validate(MclParser.Parse(mission), experts, missionFilePath: null));
         return aggregate.Errors.Select(e => (e.Message, e.Line, e.Column, e.EndColumn)).ToList();
     }
 

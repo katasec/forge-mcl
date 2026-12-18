@@ -3,13 +3,13 @@ name: HighRiskAnalyst
 input: Compliance control scores and ML risk assessment
 output: Detailed gap analysis with prioritised remediation steps
 inputKeys:
-  encryption_score: float
-  access_score: float
-  logging_score: float
-  patch_score: float
-  risk_score: float
+  - encryption_score: float
+  - access_score: float
+  - logging_score: float
+  - patch_score: float
+  - risk_score: float
 outputKeys:
-  gap_analysis: string
+  - gap_analysis: string
 ---
 
 You are a senior compliance analyst. The ML risk model has flagged this configuration as HIGH RISK (score: {{risk_score}}).
@@ -30,3 +30,5 @@ Remediation:
 1. <specific step>
 2. <specific step>
 3. <specific step>
+
+Return only a JSON object with a string field named "gap_analysis" containing your analysis.

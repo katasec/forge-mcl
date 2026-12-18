@@ -20,8 +20,7 @@ repeatable scoring.
 
 MCL makes this composition first-class: `kind: onnx` treats a classical ML model as
 a pipeline expert, declared the same way as an LLM expert, resolved by the same
-runtime. The handoff between LLM output (text) and ML input (floats) is handled by
-`kind: json_extract`.
+runtime. Forge validates the LLM's structured output and passes the numeric fields to the model.
 
 ## 2. References
 
@@ -52,13 +51,8 @@ runtime. The handoff between LLM output (text) and ML input (floats) is handled 
 // Hybrid LLM + Classical ML — heterogeneous expert composition
 // CoE (2024) + Marcus & Belle, AAAI 2025
 
-let content = "New feature shipped: CSV export for user data. Completes the
-core data portability requirement. Implementation was straightforward and code
-is clean. JSON export may be added later but is not required."
-
 mission HybridLLMML(content) = {
     LLMAnalyst
-    -> ExtractFeatures
     -> Scorer
     -> LLMInterpreter
 }
@@ -66,11 +60,9 @@ mission HybridLLMML(content) = {
 output(HybridLLMML)
 ```
 
-Four experts, two kinds. `LLMAnalyst` extracts three quality signals as JSON.
-`ExtractFeatures` (`kind: json_extract`) bridges them into typed numeric context
-keys — no LLM call, no network. `Scorer` (`kind: onnx`) runs the trained model
-in-process and writes `{{communication_quality}}` to context. `LLMInterpreter`
-reads the score and explains it. Each step does exactly what it is best at.
+Three experts use two kinds. `LLMAnalyst` extracts three quality signals as JSON.
+`Scorer` reads those fields in its declared feature order, and `LLMInterpreter`
+explains the resulting score.
 
 ### Example A — CoE heterogeneous expert composition
 
@@ -80,15 +72,12 @@ This mission is that extension applied to professional text evaluation:
 
 ```
 LLMAnalyst (kind: llm)
-    → ExtractFeatures (kind: json_extract)
     → Scorer (kind: onnx)
     → LLMInterpreter (kind: llm)
 ```
 
 - **LLMAnalyst** extracts three quality signals from the text as a JSON object:
   specificity, completeness, and risk signal. LLMs are good at semantic extraction.
-- **ExtractFeatures** (`kind: json_extract`) promotes the JSON keys into typed numeric
-  context variables. This is the LLM → ML handoff bridge.
 - **Scorer** (`kind: onnx`) runs a trained logistic regression model on the three
   numeric features and produces a calibrated quality score. ML models are good at
   consistent, calibrated scoring.
@@ -104,7 +93,7 @@ is declared in MCL syntax and the handoff is handled by the runtime.
 
 ### Example B — general heterogeneous pipeline
 
-The LLM → json_extract → ONNX → LLM pattern generalises to any use case where:
+The LLM → ONNX → LLM pattern generalises to any use case where:
 1. An LLM extracts semantic features from unstructured text
 2. A classical ML model produces a calibrated score from those features
 3. An LLM interprets the score for a human audience
@@ -134,27 +123,16 @@ uncalibrated scores in return for simpler code.
 
 **With MCL:**
 
-The handoff is declared in the mission file. The `kind: json_extract` step bridges
-LLM output to ONNX input automatically. The ONNX model runs in-process — no sidecar,
-no network call, no serialisation overhead. Swapping the ML model means changing one
-path in `experts/Scorer/expert.md`.
+The experts declare their inputs and outputs in frontmatter. The ONNX runtime
+runs the model in-process. To swap a model with the same contract, change the path
+in `experts/Scorer/expert.md` and include the model as a package asset.
 
-## Setup
+## Run
+
+The model is already included in the mission's package assets. From an existing
+Forge project with the mission files in its workspace:
 
 ```bash
-# 1. Generate the ONNX model (one-time)
-cd missions/concepts/hybrid-llm-ml
-pip install scikit-learn skl2onnx numpy
-python generate_model.py
-
-# 2. Set your API key
-export MCL_API_KEY=sk-...   # or ANTHROPIC_API_KEY for Anthropic
-
-# 3. Run
-forge run --mission HybridLLMML
+forge validate mission.mcl
+forge run mission.mcl "New feature shipped: CSV export for user data."
 ```
-
-The default `forge.toml` uses OpenAI (`gpt-4o-mini`). To switch to Anthropic, edit
-the `[providers.default]` block.
-
-To score a different piece of text, edit the `let content` variable in `mission.mcl`.

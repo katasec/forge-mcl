@@ -13,8 +13,6 @@ public static class MissionValidator
     public static void Validate(
         Program ast,
         Dictionary<string, ExpertDefinition> experts,
-        TextWriter? warnings = null,
-        bool contractErrorsAreFatal = false,
         string? missionFilePath = null,
         IReadOnlyDictionary<string, string>? expertMarkdownByName = null)
     {
@@ -22,7 +20,7 @@ public static class MissionValidator
 
         RejectMissingExperts(ast, experts, missionsByName.Keys);
         ValidateMissionReferenceCycles(missionsByName, missionFilePath);
-        ReportContractIssues(ast, experts, expertMarkdownByName, contractErrorsAreFatal, warnings);
+        RejectContractIssues(ast, experts, expertMarkdownByName);
     }
 
     // Every step names an expert, a mission, or a mission parameter.
@@ -47,26 +45,17 @@ public static class MissionValidator
                 "Each expert must have a matching markdown file in the experts directory.");
     }
 
-    // inputKeys contract issues are fatal when asked, else warnings.
-    private static void ReportContractIssues(
+    private static void RejectContractIssues(
         Program ast,
         Dictionary<string, ExpertDefinition> experts,
-        IReadOnlyDictionary<string, string>? expertMarkdownByName,
-        bool contractErrorsAreFatal,
-        TextWriter? warnings)
+        IReadOnlyDictionary<string, string>? expertMarkdownByName)
     {
         var contractIssues = ast.Missions
-            .SelectMany(m => ValidateContextKeys(m, experts, expertMarkdownByName))
+            .SelectMany(m => ValidateContextKeys(m, ast.Bindings, experts, expertMarkdownByName))
             .ToList();
 
-        if (contractIssues.Count == 0) return;
-
-        if (contractErrorsAreFatal)
+        if (contractIssues.Count > 0)
             throw new AggregateExpertLoadException(contractIssues);
-
-        if (warnings is not null)
-            foreach (var issue in contractIssues)
-                warnings.WriteLine($"warning {issue.Message}");
     }
 
     private static void ValidateMissionReferenceCycles(
@@ -146,23 +135,32 @@ public static class MissionValidator
     private static string FormatCycle(List<string> cycle) =>
         string.Join(" -> ", cycle.Select(m => $"'{m}'"));
 
-    // Walk the pipeline accumulating declared outputKeys; emit diagnostics when a step's
-    // inputKeys reference a key that no upstream step has declared, or with a mismatched type.
+    // Check the immediate structured pipe and named inputs. A guard may skip its step, so retain
+    // possible input fields until the next unconditional step establishes a definite output.
     // Diagnostics point at the offending key line inside the expert's expert.md file.
     private static IEnumerable<ExpertLoadException> ValidateContextKeys(
         MissionDeclaration mission,
+        IReadOnlyList<LetBinding> bindings,
         Dictionary<string, ExpertDefinition> experts,
         IReadOnlyDictionary<string, string>? expertMarkdownByName)
     {
-        var available = RuntimeKeys(mission);
-        foreach (var step in mission.Pipeline.Steps())
+        var named = RuntimeKeys(mission);
+        foreach (var binding in bindings)
+            named.TryAdd(binding.Name, "string");
+
+        var available = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var element in mission.Pipeline.Elements)
         {
-            if (!experts.TryGetValue(step.ExpertName, out var expert)) continue;
+            var steps = element is ParallelElement parallel ? parallel.Steps : [((StepElement)element).Step];
+            foreach (var step in steps)
+                if (experts.TryGetValue(step.ExpertName, out var expert))
+                    foreach (var issue in CheckInputKeys(mission, step, expert, named, available, expertMarkdownByName))
+                        yield return issue;
 
-            foreach (var issue in CheckInputKeys(mission, step, expert, available, expertMarkdownByName))
-                yield return issue;
-
-            AddOutputKeys(expert, available);
+            if (element is ParallelElement || steps[0].When is null)
+                available.Clear();
+            if (element is StepElement { Step: var single } && experts.TryGetValue(single.ExpertName, out var producer))
+                AddOutputKeys(producer, available);
         }
     }
 
@@ -185,7 +183,8 @@ public static class MissionValidator
         MissionDeclaration mission,
         Step step,
         ExpertDefinition expert,
-        Dictionary<string, string> available,
+        IReadOnlyDictionary<string, string> named,
+        IReadOnlyDictionary<string, string> available,
         IReadOnlyDictionary<string, string>? expertMarkdownByName)
     {
         if (expert.InputKeys is not { } inputKeys) yield break;
@@ -195,23 +194,30 @@ public static class MissionValidator
 
         foreach (var (key, declaredType) in inputKeys)
         {
-            if (InputKeyProblem(mission.Name, step.ExpertName, key, declaredType, available) is not { } message)
+            var bound = step.Context.Any(binding => binding.Key == key);
+            var pipeType = available.GetValueOrDefault(key);
+            var sourceType = bound ? "string" : pipeType ?? named.GetValueOrDefault(key);
+            if (sourceType is null && expert.Kind == ExpertKinds.Exec) continue;
+            if ((bound || pipeType is null) && sourceType == "string" && ExpertFields.SupportsNamedInput(declaredType)) continue;
+
+            if (InputKeyProblem(mission.Name, step.ExpertName, key, declaredType, sourceType) is not { } message)
                 continue;
 
-            var (line, col, endCol) = FindKeyInBlock(frontmatter, "inputKeys", key, expertFile);
+            var (line, col, endCol) = FindKeyInBlock(frontmatter, "inputKeys", key);
             yield return new ExpertLoadException(message, expertFile, line, col, endCol);
         }
     }
 
     // MCL011 when no upstream step declares the key; MCL012 when its type differs; else null.
     private static string? InputKeyProblem(
-        string missionName, string expertName, string key, string declaredType, Dictionary<string, string> available)
+        string missionName, string expertName, string key, string declaredType, string? upstreamType)
     {
-        if (!available.TryGetValue(key, out var upstreamType))
+        if (upstreamType is null)
             return $"{MclErrorCode.InputKeyMissingUpstream.Code()}: expert '{expertName}' in mission '{missionName}' " +
                    $"declares inputKey '{key}: {declaredType}' but no upstream expert declares this outputKey.";
 
-        if (string.Equals(upstreamType, declaredType, StringComparison.OrdinalIgnoreCase)) return null;
+        if (string.Equals(upstreamType, declaredType, StringComparison.OrdinalIgnoreCase)
+            || upstreamType == "int" && declaredType == "float") return null;
 
         return $"{MclErrorCode.InputKeyTypeMismatch.Code()}: expert '{expertName}' in mission '{missionName}' " +
                $"expects '{key}: {declaredType}' but upstream declares '{key}: {upstreamType}'.";
@@ -238,7 +244,7 @@ public static class MissionValidator
     // Find a specific key under a YAML block heading (e.g. key under "inputKeys:").
     // Returns (absolute line, col, endCol) suitable for ExpertLoadException.
     private static (int line, int col, int endCol) FindKeyInBlock(
-        (string text, int startLine) frontmatter, string blockName, string keyName, string filePath)
+        (string text, int startLine) frontmatter, string blockName, string keyName)
     {
         var lines = frontmatter.text.Split('\n');
         bool inBlock = false;
@@ -250,9 +256,11 @@ public static class MissionValidator
 
             // Leave the block when we hit a non-indented line that isn't this key.
             if (lines[i].Length > 0 && lines[i][0] != ' ' && lines[i][0] != '\t') { inBlock = false; continue; }
-            if (!trimmed.StartsWith(keyName + ":", StringComparison.Ordinal)) continue;
+            if (!trimmed.StartsWith("- ", StringComparison.Ordinal)) continue;
+            var entry = trimmed[2..].TrimStart();
+            if (!entry.StartsWith(keyName + ":", StringComparison.Ordinal)) continue;
 
-            var col = lines[i].Length - trimmed.Length;
+            var col = lines[i].Length - entry.Length;
             return (frontmatter.startLine + i, col, col + keyName.Length);
         }
         // Fall back to pointing at the inputKeys: heading itself.

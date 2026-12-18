@@ -79,12 +79,11 @@ internal static class CliHelpers
     internal static bool TryValidate(
         MclProgram ast,
         Dictionary<string, ExpertDefinition> experts,
-        bool contractErrorsAreFatal = false,
         string? missionFilePath = null)
     {
         try
         {
-            MissionValidator.Validate(ast, experts, Console.Error, contractErrorsAreFatal, missionFilePath);
+            MissionValidator.Validate(ast, experts, missionFilePath);
             return true;
         }
         catch (Exception ex) when (ex is ExpertLoadException or AggregateExpertLoadException)
