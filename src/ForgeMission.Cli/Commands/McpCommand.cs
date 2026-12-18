@@ -49,7 +49,7 @@ internal static class McpCommand
 
             var expertDefs = CliHelpers.ResolveLockedExperts(lockFile, missionDir);
 
-            if (!CliHelpers.TryValidate(ast, expertDefs, contractErrorsAreFatal: true, mission.FullName))
+            if (!CliHelpers.TryValidate(ast, expertDefs, mission.FullName))
                 throw new ForgeExitException(1);
 
             var firstMission = ast.Missions.FirstOrDefault();

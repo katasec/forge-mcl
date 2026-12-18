@@ -43,7 +43,7 @@ public class ExecExpertRunnerTests : IDisposable
             ["Pause"] = new("Pause", "text", "text", "", Role: "agent") };
         var runner = new PipelineRunner(fake);
         var pause = Assert.IsType<PipelineToolPause>((await runner.RunAsync(ast, experts, options)).Pause);
-        Assert.Equal(relative + "|", fake.Calls[0].Context["output"]);
+        Assert.Equal(relative + "|", fake.Calls[0].Context["result"]);
         using var checkpoint = JsonDocument.Parse(pause.Continuation.Payload);
         Assert.Equal(relative, checkpoint.RootElement.GetProperty("rootInputs").GetProperty("input").GetString());
         Assert.DoesNotContain(_dir, pause.Continuation.Payload);
@@ -53,7 +53,8 @@ public class ExecExpertRunnerTests : IDisposable
         registry[relative] = "verified-digest";
         var after = await runner.ResumeAsync(ast, experts, new(pause.Continuation,
             new(pause.ToolCall.CallId, PipelineToolResultStatus.Succeeded)), options);
-        Assert.Equal(absolute + "|" + absolute, after.Text);
+        using var output = JsonDocument.Parse(after.Text);
+        Assert.Equal(absolute + "|" + absolute, output.RootElement.GetProperty("result").GetString());
         Assert.Equal(relative, input["input"]);
         Assert.Equal(relative, fake.Calls[^1].Context["input"]);
         Assert.Same(registry, workspace.ArtifactPaths);
@@ -67,7 +68,7 @@ public class ExecExpertRunnerTests : IDisposable
         var script = Script("import os,json\nos.close(0)\nprint(json.dumps({'result':'declined'}))\n");
         var result = await new ExecExpertRunner().RunAsync(ExecExpert(script), new() { ["input"] = new string('x', length) });
         Assert.True(result.Status == "pass", result.Reason);
-        Assert.Equal("declined", result.Text);
+        Assert.Equal("declined", Assert.IsType<string>(result.StructuredValues!["result"]));
     }
 
     [SkippableFact]
@@ -94,7 +95,7 @@ public class ExecExpertRunnerTests : IDisposable
         Directory.CreateDirectory(expertDirectory);
         File.Move(Path.Combine(_dir, script), Path.Combine(expertDirectory, script));
         var expert = new ExpertDefinition("Execute", "text", "text", "", Kind: "exec", Command: python.Command,
-            Args: [.. python.PrefixArgs, script], Inputs: ["source_file", "mode", "work_dir", "output_dir"], OutputKey: "result", ExpertDirectory: expertDirectory);
+            Args: [.. python.PrefixArgs, script], InputKeys: [new("source_file", "string"), new("mode", "string"), new("work_dir", "string"), new("output_dir", "string")], OutputKeys: [new("result", "string")], ExpertDirectory: expertDirectory);
         var ast = MclParser.Parse("mission Root(invoice, mode) = { Child(invoice: invoice, mode: mode) }\nmission Child(invoice, mode) = { Execute(source_file: invoice) }");
         var workspace = new PipelineExecutionWorkspace(_dir, new Dictionary<string, string> { [relative] = "verified-digest" });
         var events = new List<PipelineTraceEvent>();
@@ -127,10 +128,10 @@ public class ExecExpertRunnerTests : IDisposable
         var script = Script("import sys,json\nsys.stderr.write('x'*60000)\nsys.stderr.flush()\nsys.stdout.write(' '*1000000)\nsys.stdout.flush()\nd=json.load(sys.stdin)\nprint(json.dumps({'result':str(len(d['input']))}))\n");
         var expert = ExecExpert(script);
         var result = await new ExecExpertRunner().RunAsync(expert, new() { ["input"] = new string('a', 1_000_000) });
-        Assert.Equal("1000000", result.Text);
+        Assert.Equal("1000000", Assert.IsType<string>(result.StructuredValues!["result"]));
         Assert.Equal("pass", result.Status);
         var exact = await new ExecExpertRunner().RunAsync(expert, new() { ["input"] = new string('a', 4 * 1024 * 1024 - 12) });
-        Assert.Equal((4 * 1024 * 1024 - 12).ToString(), exact.Text);
+        Assert.Equal((4 * 1024 * 1024 - 12).ToString(), Assert.IsType<string>(exact.StructuredValues!["result"]));
         Assert.Equal("pass", exact.Status);
         var rejected = await new ExecExpertRunner().RunAsync(expert, new() { ["input"] = new string('a', 4 * 1024 * 1024) });
         Assert.Equal("fail", rejected.Status);
@@ -143,7 +144,7 @@ public class ExecExpertRunnerTests : IDisposable
         var script = Script("import sys,json\njson.load(sys.stdin)\nsys.stderr.write('x'*65536)\nsys.stderr.flush()\njson.dump({'result':'x'*(4194304-len('{\"result\": \"\"}'))},sys.stdout)\n");
         var result = await new ExecExpertRunner().RunAsync(ExecExpert(script), []);
         Assert.Equal("pass", result.Status);
-        Assert.Equal(4194304 - "{\"result\": \"\"}".Length, result.Text.Length);
+        Assert.Equal(4194304 - "{\"result\": \"\"}".Length, Assert.IsType<string>(result.StructuredValues!["result"]).Length);
     }
 
     [SkippableFact]
@@ -226,8 +227,8 @@ public class ExecExpertRunnerTests : IDisposable
     {
         var python = RequirePython();
         return new("TestExec", "Input", "Output", "",
-            Kind: "exec", Command: python.Command, Args: [..python.PrefixArgs, args], Inputs: [inputs],
-            OutputKey: outputKey, Timeout: timeout,
+            Kind: "exec", Command: python.Command, Args: [..python.PrefixArgs, args], InputKeys: [new(inputs, "string")],
+            OutputKeys: [new(outputKey, "string")], Timeout: timeout,
             ExpertDirectory: _dir);
     }
 
@@ -242,9 +243,8 @@ public class ExecExpertRunnerTests : IDisposable
         var envelope = await runner.RunAsync(expert, context);
 
         Assert.Equal("pass",  envelope.Status);
-        Assert.Equal("hello", envelope.Text);
-        Assert.Equal("hello", context["result"]);
-        Assert.Equal("hello", context["output"]);
+        Assert.Equal("hello", Assert.IsType<string>(envelope.StructuredValues!["result"]));
+
     }
 
     [SkippableFact]
@@ -283,7 +283,8 @@ public class ExecExpertRunnerTests : IDisposable
         var expert  = ExecExpert(script);
         var context = new Dictionary<string, object> { ["input"] = "x" };
 
-        await Assert.ThrowsAsync<ExpertLoadException>(() => runner.RunAsync(expert, context));
+        var result = await runner.RunAsync(expert, context);
+        Assert.Throws<ExpertLoadException>(() => ExpertFields.Publish(expert, result, context));
     }
 
     [SkippableFact]
@@ -307,14 +308,14 @@ public class ExecExpertRunnerTests : IDisposable
             "print(json.dumps({'result': d['a'] + ' ' + d['b']}))\n");
         var runner  = new ExecExpertRunner();
         var expert  = new ExpertDefinition("TestExec", "Input", "Output", "",
-            Kind: "exec", Command: python.Command, Args: [..python.PrefixArgs, script], Inputs: ["a", "b"],
-            OutputKey: "result", ExpertDirectory: _dir);
+            Kind: "exec", Command: python.Command, Args: [..python.PrefixArgs, script], InputKeys: [new("a", "string"), new("b", "string")],
+            OutputKeys: [new("result", "string")], ExpertDirectory: _dir);
         var context = new Dictionary<string, object> { ["a"] = "hello", ["b"] = "world" };
 
         var envelope = await runner.RunAsync(expert, context);
 
         Assert.Equal("pass",        envelope.Status);
-        Assert.Equal("hello world", envelope.Text);
+        Assert.Equal("hello world", Assert.IsType<string>(envelope.StructuredValues!["result"]));
     }
 
     [SkippableFact]
@@ -326,13 +327,13 @@ public class ExecExpertRunnerTests : IDisposable
         var runner  = new ExecExpertRunner();
         var expert  = new ExpertDefinition("TestExec", "Input", "Output", "",
             Kind: "exec", Command: python.Command, Args: [..python.PrefixArgs, script],
-            Inputs: ["input"], OutputKey: "result", ExpertDirectory: _dir);
+            InputKeys: [new("input", "string")], OutputKeys: [new("result", "string")], ExpertDirectory: _dir);
         var context = new Dictionary<string, object> { ["input"] = "x" };
 
         var envelope = await runner.RunAsync(expert, context);
 
         Assert.Equal("pass", envelope.Status);
-        Assert.Equal("ok",   envelope.Text);
+        Assert.Equal("ok",   Assert.IsType<string>(envelope.StructuredValues!["result"]));
     }
 
     [SkippableFact]
@@ -356,7 +357,7 @@ public class ExecExpertRunnerTests : IDisposable
         var envelope = await runner.RunAsync(expert, context);
 
         Assert.True(envelope.Status == "pass", envelope.Reason);
-        Assert.Equal("wrote proof", envelope.Text);
+        Assert.Equal("wrote proof", Assert.IsType<string>(envelope.StructuredValues!["result"]));
         Assert.Equal("artifact proof", File.ReadAllText(Path.Combine(outputDir, "proof.txt")));
     }
 
@@ -384,7 +385,7 @@ public class ExecExpertRunnerTests : IDisposable
         var envelope = await RunJudge($"{{'result':'judged','status':'{status}','reason':'because'}}", context);
 
         Assert.Equal(status,   envelope.Status);
-        Assert.Equal("judged", envelope.Text);
+        Assert.Equal("judged", Assert.IsType<string>(envelope.StructuredValues!["result"]));
         Assert.Equal("because", envelope.Reason);
     }
 

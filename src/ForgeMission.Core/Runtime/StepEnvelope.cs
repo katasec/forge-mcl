@@ -9,6 +9,9 @@ public record StepEnvelope(
     [property: JsonPropertyName("reason")] string? Reason = null,
     [property: JsonPropertyName("meta")]   IReadOnlyDictionary<string, JsonElement>? Meta = null)
 {
+    [JsonIgnore]
+    internal IReadOnlyDictionary<string, object>? StructuredValues { get; init; }
+
     // The two step statuses; the wire format is these exact strings.
     internal const string Pass = "pass";
     internal const string Fail = "fail";

@@ -34,7 +34,7 @@ the engineer who builds the system.
 | Hallucination reduction | `kind: rule` + `loop(N)` |
 | Verifiable reasoning | `kind: rule` verifying structure + `loop(N)` |
 | Compositionality | decomposer + `parallel {}` + composer |
-| Hybrid LLM + ML | `kind: onnx` + `kind: json_extract` |
+| Hybrid LLM + ML | `kind: onnx` and structured expert I/O |
 
 Each mission folder contains a `README.md` that covers the foundational concept,
 the research that validates it, and how MCL expresses it — including the full

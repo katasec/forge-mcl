@@ -87,7 +87,7 @@ public sealed class AgentToolPipelineTests
     {
         var ast = MclParser.Parse("let mode = \"default\"\nmission Root = { Child(source_file: source_file, mode: mode, token_count: token_count) }\nmission Child = { Enrich -> Respond }");
         var experts = Experts();
-        experts["Enrich"] = experts["Enrich"] with { Inputs = ["source_file", "mode", "token_count"] };
+        experts["Enrich"] = experts["Enrich"] with { InputKeys = [new("source_file", "string"), new("mode", "string"), new("token_count", "string")] };
         var effects = 0;
         var runner = new StubExpertRunner((name, context) =>
         {
@@ -118,7 +118,7 @@ public sealed class AgentToolPipelineTests
     [InlineData("timeout")]
     [InlineData("model")]
     [InlineData("endpoint")]
-    [InlineData("inputs")]
+    [InlineData("outputKeys")]
     [InlineData("typed")]
     public async Task Resume_refuses_changed_expert_execution_semantics(string field)
     {
@@ -132,8 +132,8 @@ public sealed class AgentToolPipelineTests
         {
             "command" => original with { Command = "changed" }, "args" => original with { Args = ["changed"] },
             "timeout" => original with { Timeout = "1s" }, "model" => original with { Model = "changed" },
-            "endpoint" => original with { Endpoint = "changed" }, "inputs" => original with { Inputs = ["added"] },
-            _ => original with { InputKeys = new Dictionary<string, string> { ["goal"] = "string" } },
+            "endpoint" => original with { Endpoint = "changed" }, "outputKeys" => original with { OutputKeys = [new("added", "string")] },
+            _ => original with { InputKeys = [new("goal", "string")] },
         };
         var resumed = await Resume(new PipelineRunner(runner), ast, experts, pause);
         Assert.Equal(PipelineFailure.InvalidContinuation, resumed.Failure);
@@ -697,16 +697,15 @@ public sealed class AgentToolPipelineTests
         Assert.Equal("answered", verify["Side.output"]);
     }
 
-    // json_extract writes a double; the log keeps its type, so the resumed run sees a double, not
+    // A declared output writes a double; the log keeps its type, so the resumed run sees a double, not
     // the string form (R5).
     [Fact]
     public async Task Replay_DoubleValue_ReplaysAsDouble()
     {
-        var ast = MclParser.Parse("mission Root = { Score -> Extract -> Respond when(score > 0.5) }");
+        var ast = MclParser.Parse("mission Root = { Score -> Respond when(score > 0.5) }");
         var experts = new Dictionary<string, ExpertDefinition>(StringComparer.Ordinal)
         {
-            ["Score"] = new("Score", "any", "text", "Score."),
-            ["Extract"] = new("Extract", "any", "text", "", Kind: "json_extract"),
+            ["Score"] = new("Score", "any", "text", "Score.", OutputKeys: [new("score", "float")]),
             ["Respond"] = new("Respond", "any", "text", "Respond.", Role: "agent"),
         };
         var runner = new StubExpertRunner((name, ctx) => name == "Score"
@@ -723,6 +722,26 @@ public sealed class AgentToolPipelineTests
         Assert.Equal(["Score", "Respond", "Respond"], runner.Calls.Select(call => call.ExpertName));
         Assert.IsType<double>(runner.Calls[^1].Context["score"]);
         Assert.Equal(0.9, runner.Calls[^1].Context["score"]);
+    }
+
+    [Fact]
+    public async Task Replay_InputCoercionDoesNotChangeAmbientGuardValue()
+    {
+        var ast = MclParser.Parse("""mission Root(mode) = { Enrich -> Respond when(mode: "true") }""");
+        var experts = Experts();
+        experts["Enrich"] = experts["Enrich"] with { InputKeys = [new("mode", "bool")] };
+        MissionValidator.Validate(ast, experts);
+
+        var runner = new StubExpertRunner(Scripted);
+        var pause = Assert.IsType<PipelineToolPause>((await new PipelineRunner(runner).RunAsync(ast, experts,
+            new PipelineRunOptions("Root", new Dictionary<string, string> { ["mode"] = "true" },
+                RootTools: ClientTools()))).Pause);
+
+        var completed = await Resume(new PipelineRunner(runner), ast, experts, pause);
+
+        Assert.Equal(MissionStatus.Pass, completed.Status);
+        Assert.Equal(true, runner.Calls[0].Context["mode"]);
+        Assert.Equal("true", runner.Calls[^1].Context["mode"]);
     }
 
     // An env value flips a guard between pause and resume: replay reaches a step that is neither
@@ -789,7 +808,7 @@ public sealed class AgentToolPipelineTests
             var experts = new Dictionary<string, ExpertDefinition>(StringComparer.Ordinal)
             {
                 ["Count"] = new("Count", "any", "text", "", Kind: "exec", Command: "/bin/sh",
-                    Args: ["-c", $"cat > /dev/null; echo run >> '{runs}'; echo '{{\"counted\": \"yes\"}}'"], OutputKey: "counted"),
+                    Args: ["-c", $"cat > /dev/null; echo run >> '{runs}'; echo '{{\"counted\": \"yes\"}}'"], OutputKeys: [new("counted", "string")]),
                 ["Respond"] = new("Respond", "any", "text", "Respond.", Role: "agent"),
             };
             var runner = new StubExpertRunner((_, ctx) => TwoReads(ctx));

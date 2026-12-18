@@ -1,9 +1,12 @@
 ---
 name: LLMInterpreter
-input: ML-scored quality signals and the original text
+input: ML score and original quality signals
 output: a plain-language interpretation of the quality assessment with specific improvement suggestions
 inputKeys:
-  communication_quality: float
+  - communication_quality: float
+  - specificity_score: float
+  - completeness_score: float
+  - risk_signal: float
 ---
 
 You have scored a piece of professional communication using a trained ML model.

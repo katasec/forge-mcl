@@ -1,21 +1,14 @@
 ---
 name: Explainer
-input: quality_score from ONNX model and original text features
-output: Human-readable explanation of the quality assessment
+input: Model score and original text features
+output: Plain-English assessment
 inputKeys:
-  word_count: int
-  avg_sentence_length: float
-  vocabulary_richness: float
-  quality_score: float
+  - quality_score: float
+  - word_count: int
+  - avg_sentence_length: float
+  - vocabulary_richness: float
 ---
 
-You have scored a piece of text using an ML quality model. Here are the results:
-
-- Word count: {{word_count}}
-- Average sentence length: {{avg_sentence_length}} words
-- Vocabulary richness (unique/total word ratio): {{vocabulary_richness}}
-- Quality score: {{quality_score}} (threshold: 0.5 — lower is better quality)
-
-Write a short, plain-English explanation of what these scores mean for the text quality.
-Point out what is working well and what could be improved.
-Keep it to 3-4 sentences.
+Explain the quality score {{quality_score}} in 3–4 sentences. Lower scores are
+better. Use the word count {{word_count}}, average sentence length
+{{avg_sentence_length}}, and vocabulary richness {{vocabulary_richness}}.

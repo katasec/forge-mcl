@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ForgeMission.Core.Experts;
 using ForgeMission.Core.Runtime;
 
@@ -30,7 +28,7 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
     {
         ct.ThrowIfCancellationRequested();
         var inputs = ProcessInputs(expert, context);
-        var inputJson = BuildInputJson(expert, inputs);
+        var inputJson = ExpertFields.WriteInputs(expert, inputs);
         if (Encoding.UTF8.GetByteCount(inputJson) > MaxInputBytes)
             return new("", StepEnvelope.Fail, $"Executable stdin JSON exceeds {MaxInputBytes / (1024 * 1024)} MiB.");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -74,7 +72,7 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
     {
         if (_workspace is null) return context;
         var inputs = new Dictionary<string, object>(context, StringComparer.Ordinal);
-        foreach (var name in expert.Inputs ?? [])
+        foreach (var (name, _) in expert.InputKeys ?? [])
             if (inputs.TryGetValue(name, out var value) && VerifiedPath(value) is { } absolute)
                 inputs[name] = absolute;
         var outputDirectory = _workspace.GetStepOutputDirectory(_stepKey, _attempt);
@@ -127,7 +125,7 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
 
     private void AddInputPaths(ProcessStartInfo options, ExpertDefinition expert, Dictionary<string, object> context)
     {
-        foreach (var name in expert.Inputs ?? [])
+        foreach (var (name, _) in expert.InputKeys ?? [])
         {
             if (!context.TryGetValue(name, out var value) || VerifiedPath(value) is not { } absolute) continue;
             options.Environment["FORGE_INPUT_" + name] = absolute;
@@ -137,17 +135,16 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
 
     private static StepEnvelope ApplyOutput(ExpertDefinition expert, Dictionary<string, object> context, string stdout)
     {
-        using var document = ParseOutput(expert, stdout);
+        using var document = ExpertFields.ParseDocument(expert, stdout);
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(expert.OutputKey, out var outputValue))
-            throw new ExpertLoadException($"Expert '{expert.Name}' stdout JSON is missing declared outputKey '{expert.OutputKey}'.");
-        var text = outputValue.ValueKind == JsonValueKind.String ? outputValue.GetString() ?? "" : outputValue.GetRawText();
-        context[expert.OutputKey] = text;
-        context[ContextKeys.Output] = text;
-        var reason = root.TryGetProperty("reason", out var rv) ? rv.GetString() : null;
-        if (expert.IsJudge) return ApplyVerdict(expert, context, JudgeVerdict.Read(root, text, reason));
-        var status = root.TryGetProperty("status", out var sv) ? sv.GetString() : null;
-        return new(text, status ?? StepEnvelope.Pass, reason);
+        var fields = ExpertFields.ReadObject(expert, root);
+        fields.Remove("status", out var status);
+        fields.Remove("reason", out var reason);
+
+        var envelope = expert.IsJudge
+            ? ApplyVerdict(expert, context, JudgeVerdict.Read(root, stdout, reason as string))
+            : new StepEnvelope(stdout, status as string ?? StepEnvelope.Pass, reason as string);
+        return envelope with { StructuredValues = fields };
     }
 
     // A failed verdict carries its reason into the next loop attempt as feedback.
@@ -159,31 +156,6 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
         return verdict;
     }
 
-    private static JsonDocument ParseOutput(ExpertDefinition expert, string stdout)
-    {
-        try { return JsonDocument.Parse(stdout); }
-        catch (JsonException exception)
-        { throw new ExpertLoadException($"Expert '{expert.Name}' produced invalid JSON on stdout: {exception.Message}. kind:exec experts must write a JSON object to stdout."); }
-    }
-    // Serialise the declared inputs keys from the context bag to a JSON object.
-    private static string BuildInputJson(ExpertDefinition expert, Dictionary<string, object> context)
-    {
-        var keys = expert.Inputs ?? [];
-        var sb   = new StringBuilder("{");
-        var first = true;
-        foreach (var key in keys)
-        {
-            if (!context.TryGetValue(key, out var value)) continue;
-            if (!first) sb.Append(',');
-            sb.Append(JsonSerializer.Serialize(key, ExecSerializerContext.Default.String));
-            sb.Append(':');
-            sb.Append(JsonSerializer.Serialize(value?.ToString() ?? "", ExecSerializerContext.Default.String));
-            first = false;
-        }
-        sb.Append('}');
-        return sb.ToString();
-    }
-
     private static void AddForgeEnvironment(ProcessStartInfo psi, Dictionary<string, object> context)
     {
         foreach (var (key, value) in context)
@@ -193,7 +165,3 @@ public class ExecExpertRunner(string defaultTimeout = ExecTimeout.Default) : IEx
         }
     }
 }
-
-[JsonSourceGenerationOptions]
-[JsonSerializable(typeof(string))]
-internal partial class ExecSerializerContext : JsonSerializerContext { }

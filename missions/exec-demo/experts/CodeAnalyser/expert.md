@@ -4,12 +4,18 @@ name: CodeAnalyser
 kind: exec
 command: python3
 args: [./analyse.py]
-inputs: [repo_path]
-outputKey: metrics
-input: Code snippet to analyse
+inputKeys:
+  - repo_path: string
+input: File path to analyse
 output: Measured metrics (line count, function count, complexity indicators)
 outputKeys:
-  metrics: string
+  - total_lines: int
+  - code_lines: int
+  - blank_lines: int
+  - function_count: int
+  - class_count: int
+  - branch_count: int
+  - complexity: string
 ---
 
 Measures structural properties of a code snippet. Returns JSON metrics.

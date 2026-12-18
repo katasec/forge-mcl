@@ -1,21 +1,17 @@
 ---
 name: FeatureExtractor
-input: A passage of text
-output: JSON object with numeric quality features
+input: Passage to analyse
+output: Numeric text features
 outputKeys:
-  word_count: int
-  avg_sentence_length: float
-  vocabulary_richness: float
+  - word_count: int
+  - avg_sentence_length: float
+  - vocabulary_richness: float
 ---
 
-Analyse the following text and output ONLY a valid JSON object with exactly these keys:
+Analyse the passage below.
 
-- word_count: total number of words (integer)
-- avg_sentence_length: average number of words per sentence (float, one decimal place)
-- vocabulary_richness: ratio of unique words to total words, between 0.0 and 1.0 (float)
-
-Output ONLY the JSON object. No prose, no markdown, no code fences. Example:
-{"word_count": 42, "avg_sentence_length": 14.0, "vocabulary_richness": 0.81}
-
-Text to analyse:
 {{text}}
+
+Return one JSON object with word_count (number of words),
+avg_sentence_length (words per sentence), and vocabulary_richness (unique words
+divided by total words).

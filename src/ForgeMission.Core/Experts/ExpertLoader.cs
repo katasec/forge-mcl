@@ -16,9 +16,11 @@ public class ExpertLoader(string expertsDirectory)
     [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(ExpertFrontmatter))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(List<string>))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(Dictionary<string, string>))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(List<Dictionary<string, string>>))]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Type preserved via DynamicDependency")]
     private static IDeserializer BuildYaml() => new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithDuplicateKeyChecking()
         .IgnoreUnmatchedProperties()
         .Build();
 
@@ -119,16 +121,68 @@ public class ExpertLoader(string expertsDirectory)
         AddMissingFieldErrors(errors, meta, frontmatter, frontmatterStartLine, sourceName);
         AddKindErrors(errors, meta, frontmatter, frontmatterStartLine, sourceName);
         AddTimeoutError(errors, meta, frontmatter, frontmatterStartLine, sourceName);
+        var inputs = ReadFields(meta, meta.InputKeys, "inputKeys", errors, frontmatter, frontmatterStartLine, sourceName);
+        var outputs = ReadFields(meta, meta.OutputKeys, "outputKeys", errors, frontmatter, frontmatterStartLine, sourceName);
+        if (errors.Count == 0 && meta.Kind == ExpertKinds.Onnx && inputs is not null && outputs is not null)
+            AddOnnxFieldErrors(inputs, outputs, errors, frontmatter, frontmatterStartLine, sourceName);
 
         if (errors.Count > 0)
             throw new AggregateExpertLoadException(errors);
 
         return new ExpertDefinition(meta.Name, meta.Input, meta.Output, body.Trim(), meta.Role, meta.Kind,
-            meta.Endpoint, meta.Check, meta.OnFail, meta.Model, meta.Inputs, meta.OutputKey, meta.Threshold,
+            meta.Endpoint, meta.Check, meta.OnFail, meta.Model, meta.Threshold,
             meta.Command, meta.Args, meta.Timeout,
             ExpertDirectory: Path.GetDirectoryName(sourceName) ?? "",
-            OutputKeys: meta.OutputKeys.Count > 0 ? meta.OutputKeys : null,
-            InputKeys:  meta.InputKeys.Count  > 0 ? meta.InputKeys  : null);
+            OutputKeys: outputs, InputKeys: inputs);
+    }
+
+    private static IReadOnlyList<KeyValuePair<string, string>>? ReadFields(
+        ExpertFrontmatter meta, List<Dictionary<string, string>>? fields, string fieldName,
+        List<ExpertLoadException> errors, string frontmatter, int startLine, string source)
+    {
+        if (fields is null) return null;
+        var inputs = fieldName == "inputKeys";
+        var (line, col, endCol) = FindField(frontmatter, fieldName, startLine);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<KeyValuePair<string, string>>();
+        if (fields.Count == 0 || fields.Any(entry => entry is null || entry.Count != 1))
+        {
+            errors.Add(new ExpertLoadException($"'{fieldName}' must be a non-empty sequence of single-field declarations.", source, line, col, endCol));
+            return null;
+        }
+
+        foreach (var field in fields.SelectMany(entry => entry))
+        {
+            var (name, type) = field;
+            if (!names.Add(name) || !CanDeclare(name, inputs, meta.Kind) || !ExpertFields.IsKnownType(type))
+                errors.Add(new ExpertLoadException($"Invalid or duplicate '{fieldName}' declaration '{name}: {type}'.", source, line, col, endCol));
+            else
+                result.Add(new(name, type.ToLowerInvariant()));
+        }
+
+        return result;
+    }
+
+    private static bool CanDeclare(string name, bool input, string kind) =>
+        DurableMissionInputPolicy.IsIdentifier(name)
+        && (!ContextKeys.IsReserved(name) || input && kind == ExpertKinds.Exec && ContextKeys.IsRuntimeDirectory(name))
+        && (input || kind != ExpertKinds.Exec || name is not ("status" or "reason"));
+
+    private static void AddOnnxFieldErrors(
+        IReadOnlyList<KeyValuePair<string, string>> inputs, IReadOnlyList<KeyValuePair<string, string>> outputs,
+        List<ExpertLoadException> errors, string frontmatter, int startLine, string source)
+    {
+        var byName = inputs.ToDictionary(field => field.Key, field => field.Value, StringComparer.Ordinal);
+        var scores = outputs.Where(field => !byName.ContainsKey(field.Key)).ToArray();
+        if (inputs.All(field => field.Value is "int" or "float")
+            && scores is [{ Value: "float" }]
+            && outputs.All(field => !byName.TryGetValue(field.Key, out var type) || type == field.Value))
+            return;
+
+        var (line, col, endCol) = FindField(frontmatter, "outputKeys", startLine);
+        errors.Add(new ExpertLoadException(
+            "ONNX experts require numeric inputKeys and exactly one new float outputKeys field. Forwarded fields must keep their input type.",
+            source, line, col, endCol));
     }
 
     // Reports the YAML parser's own problem in plain words, at the node where deserialization failed.
@@ -172,12 +226,12 @@ public class ExpertLoader(string expertsDirectory)
         (ExpertKinds.Http, "endpoint",  meta => string.IsNullOrWhiteSpace(meta.Endpoint)),
         (ExpertKinds.Rule, "check",     meta => string.IsNullOrWhiteSpace(meta.Check)),
         (ExpertKinds.Onnx, "model",     meta => string.IsNullOrWhiteSpace(meta.Model)),
-        (ExpertKinds.Onnx, "inputs",    meta => meta.Inputs.Count == 0),
-        (ExpertKinds.Onnx, "outputKey", meta => string.IsNullOrWhiteSpace(meta.OutputKey)),
+        (ExpertKinds.Onnx, "inputKeys", meta => meta.InputKeys is not { Count: > 0 }),
+        (ExpertKinds.Onnx, "outputKeys", meta => meta.OutputKeys is not { Count: > 0 }),
         (ExpertKinds.Onnx, "threshold", meta => string.IsNullOrWhiteSpace(meta.Threshold)),
         (ExpertKinds.Exec, "command",   meta => string.IsNullOrWhiteSpace(meta.Command)),
-        (ExpertKinds.Exec, "inputs",    meta => meta.Inputs.Count == 0),
-        (ExpertKinds.Exec, "outputKey", meta => string.IsNullOrWhiteSpace(meta.OutputKey)),
+        (ExpertKinds.Exec, "inputKeys", meta => meta.InputKeys is not { Count: > 0 }),
+        (ExpertKinds.Exec, "outputKeys", meta => meta.OutputKeys is not { Count: > 0 }),
     ];
 
     private static void AddMissingFieldErrors(
@@ -285,13 +339,11 @@ public class ExpertLoader(string expertsDirectory)
         public string       Check     { get; set; } = "";
         public string       OnFail    { get; set; } = "";
         public string       Model     { get; set; } = "";
-        public List<string> Inputs    { get; set; } = [];
-        public string       OutputKey { get; set; } = "";
         public string       Threshold { get; set; } = "";
         public string       Command     { get; set; } = "";
         public List<string> Args        { get; set; } = [];
         public string       Timeout     { get; set; } = "";
-        public Dictionary<string, string> OutputKeys { get; set; } = [];
-        public Dictionary<string, string> InputKeys  { get; set; } = [];
+        public List<Dictionary<string, string>>? OutputKeys { get; set; }
+        public List<Dictionary<string, string>>? InputKeys  { get; set; }
     }
 }

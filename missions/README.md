@@ -105,16 +105,16 @@ Different reasoning tasks require different substrates. Not all cognition should
 | `llm` | Language model | Generation, reasoning, extraction |
 | `rule` | Deterministic evaluator | Hard invariants — certainty, not probability |
 | `onnx` | Trained ML model | Statistical scoring, classification |
-| `json_extract` | Structured parser | Bridging LLM output into typed context keys |
 | `http` | External service | Existing microservices, scoring APIs |
 
 Rules enforce invariants. Language models perform reasoning. This separates certainty from probability.
 
+Expert frontmatter declares structured fields with `inputKeys` and `outputKeys`. Forge validates the JSON handoff.
 A pipeline is not constrained to one substrate. A language model can extract signals, a rule gate can verify structure, a trained ML model can score — all in the same mission:
 
 ```
-LLMAnalyst → ExtractFeatures → Scorer → LLMInterpreter
-  (llm)       (json_extract)   (onnx)       (llm)
+LLMAnalyst → Scorer → LLMInterpreter
+  (llm)      (onnx)       (llm)
 ```
 
 MCL is neurosymbolic orchestration expressed declaratively.

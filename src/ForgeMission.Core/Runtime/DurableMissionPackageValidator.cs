@@ -80,9 +80,9 @@ public static class DurableMissionPackageValidator
         {
             var experts = ParseExperts(package);
             var ast = MclParser.Parse(package.MissionSource);
-            MissionValidator.Validate(ast, experts, contractErrorsAreFatal: true, missionFilePath: "mission.mcl",
+            MissionValidator.Validate(ast, experts, missionFilePath: "mission.mcl",
                 expertMarkdownByName: package.ResolvedExperts.ToDictionary(e => e.Name, e => e.ExpertMarkdown, StringComparer.Ordinal));
-            ValidateSemantics(package, ast, experts);
+            ValidateSemantics(package, ast);
             ValidateAssets(package, experts);
             var names = DurableMissionInputPolicy.AdmittedNames(ast, experts, package.RootMissionName);
             var profiles = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
@@ -191,14 +191,11 @@ public static class DurableMissionPackageValidator
         return experts;
     }
 
-    private static void ValidateSemantics(DurableMissionPackageInput package, MclProgram ast,
-        Dictionary<string, ExpertDefinition> experts)
+    private static void ValidateSemantics(DurableMissionPackageInput package, MclProgram ast)
     {
         var missions = ast.Missions.ToArray();
         RequireRootMetadata(package, missions.FirstOrDefault());
         RejectEnvAndReservedBindings(ast, missions);
-        foreach (var expert in experts.Values)
-            ValidateExpert(expert);
     }
 
     private static void RequireRootMetadata(DurableMissionPackageInput package, MissionDeclaration? root)
@@ -214,15 +211,6 @@ public static class DurableMissionPackageValidator
             || missions.SelectMany(m => m.Pipeline.Steps()).SelectMany(s => s.Context)
                 .Any(b => b.Value is EnvBindingValue || ContextKeys.IsReserved(b.Key)))
             throw new InvalidOperationException("Environment expressions and reserved authored bindings are not admitted.");
-    }
-
-    private static void ValidateExpert(ExpertDefinition expert)
-    {
-        if (!ExpertKinds.IsKnown(expert.Kind))
-            throw new InvalidOperationException($"Unknown expert kind '{expert.Kind}'.");
-        if ((expert.Inputs ?? []).Any(name => !DurableMissionInputPolicy.IsIdentifier(name)
-            || (ContextKeys.IsReserved(name) && !ContextKeys.IsRuntimeDirectory(name))))
-            throw new InvalidOperationException("Expert inputs contain invalid or reserved names.");
     }
 
     private static void ValidateAssets(DurableMissionPackageInput package, Dictionary<string, ExpertDefinition> experts)

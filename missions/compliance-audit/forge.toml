@@ -6,3 +6,6 @@ apiKey   = env("MCL_API_KEY")
 [execution]
 backend        = "process"
 defaultTimeout = "30s"
+
+[package]
+assets = ["models/compliance-risk.onnx", "experts/ControlChecker/audit.py", "sample-weak.yaml", "sample-strong.yaml"]

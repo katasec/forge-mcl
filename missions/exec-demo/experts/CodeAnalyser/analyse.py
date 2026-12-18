@@ -29,15 +29,13 @@ def analyse(code: str) -> dict:
     branch_keywords = re.findall(r'\b(if|elif|else|for|while|try|except|case)\b', code)
 
     return {
-        "metrics": {
-            "total_lines":    len(lines),
-            "code_lines":     code_lines,
-            "blank_lines":    blank_lines,
-            "function_count": function_count,
-            "class_count":    class_count,
-            "branch_count":   len(branch_keywords),
-            "complexity":     "low" if len(branch_keywords) < 5 else "medium" if len(branch_keywords) < 15 else "high",
-        }
+        "total_lines":    len(lines),
+        "code_lines":     code_lines,
+        "blank_lines":    blank_lines,
+        "function_count": function_count,
+        "class_count":    class_count,
+        "branch_count":   len(branch_keywords),
+        "complexity":     "low" if len(branch_keywords) < 5 else "medium" if len(branch_keywords) < 15 else "high",
     }
 
 if __name__ == "__main__":

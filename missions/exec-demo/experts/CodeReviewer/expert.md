@@ -5,12 +5,17 @@ kind: llm
 input: Code snippet and measured metrics
 output: Structured JSON verdict
 inputKeys:
-  total_lines: int
-  function_count: int
-  avg_complexity: float
+  - total_lines: int
+  - function_count: int
+  - code_lines: int
+  - class_count: int
+  - branch_count: int
+  - complexity: string
 outputKeys:
-  severity: string
-  refactor_priority: string
+  - severity: string
+  - refactor_priority: int
+  - prose_review: string
+  - recommendations: array
 ---
 
 You are a senior code reviewer. You have been given objective measurements about a code snippet:

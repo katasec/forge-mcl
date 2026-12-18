@@ -11,7 +11,7 @@ namespace ForgeMission.Tests.Adapters;
 public sealed class OnnxExpertRunnerTests
 {
     private static ExpertDefinition Expert(string model, string role = "") => new("Numeric", "features", "score", "",
-        Kind: "onnx", Role: role, Inputs: ["low", "high"], OutputKey: "score", Threshold: "0.5",
+        Kind: "onnx", Role: role, InputKeys: [new("low", "float"), new("high", "float")], OutputKeys: [new("score", "float")], Threshold: "0.5",
         Model: model, ExpertDirectory: Path.Combine(AppContext.BaseDirectory, "Fixtures", "onnx"));
 
     [Theory]
@@ -22,7 +22,60 @@ public sealed class OnnxExpertRunnerTests
         var context = new Dictionary<string, object> { ["low"] = "0.2", ["high"] = "0.8" };
         var result = await new OnnxExpertRunner().RunAsync(Expert("identity.onnx", role), context);
         Assert.Equal(status, result.Status);
-        Assert.Equal(0.8, Assert.IsType<double>(context["score"]), 6);
+        Assert.Equal(0.8, Assert.IsType<double>(result.StructuredValues!["score"]), 6);
+    }
+
+    [Theory]
+    [InlineData("""{"low": 0.2, "high": 0.8}""", true)]
+    [InlineData("""{"low": 0.2, "high": "0.8"}""", false)]
+    public async Task Pipeline_publishes_json_fields_before_onnx_inference(string json, bool valid)
+    {
+        var ast = MclParser.Parse("mission Root = { Extractor -> Numeric -> Explain }");
+        var fields = new KeyValuePair<string, string>[] { new("low", "float"), new("high", "float") };
+        var experts = new Dictionary<string, ExpertDefinition>
+        {
+            ["Extractor"] = new("Extractor", "text", "features", "", OutputKeys: fields),
+            ["Numeric"] = Expert("identity.onnx") with { OutputKeys = [new("score", "float"), .. fields] },
+            ["Explain"] = new("Explain", "features", "text", "", InputKeys: [new("score", "float"), .. fields]),
+        };
+        var fake = new StubExpertRunner((name, _) => new StepEnvelope(name == "Extractor" ? json : "explained"));
+        var runner = new PipelineRunner(fake);
+        if (!valid)
+        {
+            var error = await Assert.ThrowsAsync<ExpertLoadException>(() =>
+                runner.RunAsync(ast, experts, new PipelineRunOptions("Root")));
+            Assert.Contains("output field 'high' must be float", error.Message);
+            Assert.Single(fake.Calls);
+            return;
+        }
+
+        var result = await runner.RunAsync(ast, experts, new PipelineRunOptions("Root"));
+        Assert.Equal("explained", result.Text);
+        Assert.Equal(0.8, Assert.IsType<double>(fake.Calls[^1].Context["score"]), 6);
+        Assert.Equal(0.2, fake.Calls[^1].Context["low"]);
+        Assert.Equal(0.8, fake.Calls[^1].Context["high"]);
+    }
+
+    [Fact]
+    public async Task Pipeline_does_not_supply_stale_structured_input_after_text()
+    {
+        var ast = MclParser.Parse("mission Root = { Extractor -> PlainText -> Numeric }");
+        var fields = new KeyValuePair<string, string>[] { new("low", "float"), new("high", "float") };
+        var experts = new Dictionary<string, ExpertDefinition>
+        {
+            ["Extractor"] = new("Extractor", "text", "features", "", OutputKeys: fields),
+            ["PlainText"] = new("PlainText", "features", "text", ""),
+            ["Numeric"] = Expert("identity.onnx"),
+        };
+        var fake = new StubExpertRunner((name, _) => new StepEnvelope(name == "Extractor"
+            ? """{"low": 0.2, "high": 0.8}"""
+            : "plain text"));
+
+        var error = await Assert.ThrowsAsync<ExpertLoadException>(() =>
+            new PipelineRunner(fake).RunAsync(ast, experts, new PipelineRunOptions("Root")));
+
+        Assert.Contains("Numeric' is missing input field 'low'", error.Message);
+        Assert.Equal(["Extractor", "PlainText"], fake.Calls.Select(call => call.ExpertName));
     }
 
     [Fact]

@@ -199,6 +199,7 @@ public sealed class PipelineRunner
         CancellationToken ct)
     {
         var anyGuardedStepMatched = false;
+        var input = new StepInputScope(new Dictionary<string, object>(context, StringComparer.Ordinal));
 
         var elements = mission.Pipeline.Elements;
         for (var index = 0; index < elements.Count; index++)
@@ -209,16 +210,17 @@ public sealed class PipelineRunner
 
             StepOutcome outcome;
             if (element is ParallelElement parallel)
-                outcome = await ExecuteParallelAsync(parallel, stepKey, context, attempt, ct);
+                outcome = await ExecuteParallelAsync(parallel, stepKey, context, input, attempt, ct);
             else if (element is StepElement { Step: var step } && WhenGuards.Admits(step.When, context, anyGuardedStepMatched))
             {
                 anyGuardedStepMatched |= WhenGuards.IsGuarded(step.When);
-                outcome = await ExecuteStepAsync(step, stepKey, context, attempt, ct);
+                outcome = await ExecuteStepAsync(step, stepKey, context, input, attempt, ct);
             }
             else
                 continue;
 
             if (outcome.Halt is not null || outcome.FailReason is not null) return outcome;
+            input = input with { PipeFields = outcome.OutputFields };
         }
 
         if (WhenGuards.HasUnmatchedGuards(mission, anyGuardedStepMatched))
@@ -251,6 +253,7 @@ public sealed class PipelineRunner
         Step step,
         string key,
         Dictionary<string, object> context,
+        StepInputScope input,
         MissionAttempt attempt,
         CancellationToken ct)
     {
@@ -260,7 +263,7 @@ public sealed class PipelineRunner
         var expert = ResolveExpert(attempt.Experts, step);
         ApplyBindings(step, context);
 
-        var invocation = await InvokeStepAsync(step, key, expert, context, attempt, inParallel: false, ct);
+        var invocation = await InvokeStepAsync(step, key, expert, context, input, attempt, inParallel: false, ct);
         if (invocation.RootCalls is { } calls)
             return new StepOutcome(null, await PauseAsync(key, step, expert, invocation, calls, attempt, ct));
 
@@ -273,7 +276,7 @@ public sealed class PipelineRunner
         if (!invocation.Replayed)
             await TraceStepCompletedAsync(step, key, expert, envelope, attempt, ct);
 
-        return new StepOutcome(StepFailReason(step, envelope), null);
+        return new StepOutcome(StepFailReason(step, envelope), null, expert.OutputKeys);
     }
 
     private async Task<StepOutcome> ExecuteSubMissionStepAsync(
@@ -312,6 +315,7 @@ public sealed class PipelineRunner
         ParallelElement parallel,
         string key,
         Dictionary<string, object> context,
+        StepInputScope input,
         MissionAttempt attempt,
         CancellationToken ct)
     {
@@ -322,7 +326,7 @@ public sealed class PipelineRunner
         // A failing branch cancels its siblings; a halting branch does not.
         async Task<BranchOutcome> Branch((Step step, string key) branch)
         {
-            var outcome = await ExecuteParallelStepAsync(branch.step, branch.key, snapshot, attempt, linkedCts.Token);
+            var outcome = await ExecuteParallelStepAsync(branch.step, branch.key, snapshot, input, attempt, linkedCts.Token);
             if (outcome.FailReason is not null) linkedCts.Cancel();
             return outcome;
         }
@@ -396,6 +400,7 @@ public sealed class PipelineRunner
         Step step,
         string key,
         Dictionary<string, object> baseContext,
+        StepInputScope input,
         MissionAttempt attempt,
         CancellationToken ct)
     {
@@ -414,7 +419,7 @@ public sealed class PipelineRunner
         var localContext = new Dictionary<string, object>(baseContext, StringComparer.Ordinal);
         ApplyBindings(step, localContext);
 
-        var invocation = await InvokeStepAsync(step, key, expert, localContext, attempt, inParallel: true, ct);
+        var invocation = await InvokeStepAsync(step, key, expert, localContext, input, attempt, inParallel: true, ct);
         if (invocation.RootCalls is { } calls)
             return new BranchOutcome(null, namedKey, string.Empty,
                 await PauseAsync(key, step, expert, invocation, calls, attempt, ct));
@@ -513,6 +518,7 @@ public sealed class PipelineRunner
         string key,
         ExpertDefinition expert,
         Dictionary<string, object> context,
+        StepInputScope input,
         MissionAttempt attempt,
         bool inParallel,
         CancellationToken ct)
@@ -521,25 +527,58 @@ public sealed class PipelineRunner
         if (run.AdvanceReplay(key, step.ExpertName, expert) is { } logged)
             return ReplayLogged(logged, context);
 
+        var inputs = ExpertFields.PrepareInputs(expert, name => ResolveInput(step, input, context, name));
         var runner = RunnerFor(expert, step, attempt.Options, key, attempt.Number);
-
-        // The step's attempt is the enclosing mission's current loop attempt.
         if (attempt.Options.OnTrace is { } onStarted)
             await onStarted(new PipelineStepStarted(attempt.Options.MissionName, attempt.MissionPath, step.ExpertName, expert.Kind, attempt.Number) { StepKey = key }, ct);
 
-        // Taken after bindings and before tools: the log holds only what the expert itself wrote.
         var before = new Dictionary<string, object>(context, StringComparer.Ordinal);
         var turn = run.ResumeTurnFor(key);
-        AttachTools(expert, context, run, turn);
-
-        var (envelope, responseMessages) = await RunExpertAsync(
-            runner, step, key, expert, context, attempt, inParallel, ct);
+        var (envelope, responseMessages) = await RunWithInputsAsync(
+            runner, step, key, expert, context, inputs, before, turn, attempt, inParallel, ct);
 
         if (TakeRootCalls(run, expert, context) is { } calls)
             return new StepInvocation(envelope, Replayed: false, calls, NormalizeToolTurn(turn, responseMessages, calls));
 
-        run.Record(new PipelineStepLogEntry(key, envelope.Text, envelope.Status, envelope.Reason, StepWrites(before, context)));
+        envelope = ExpertFields.Publish(expert, envelope, context);
+        var outputs = envelope.Status == StepEnvelope.Fail ? null : expert.OutputKeys;
+        run.Record(new PipelineStepLogEntry(key, envelope.Text, envelope.Status, envelope.Reason, StepWrites(before, context, outputs)));
         return new StepInvocation(envelope, Replayed: false, null, []);
+    }
+
+    private static (object? Value, bool Named) ResolveInput(
+        Step step, StepInputScope input, IReadOnlyDictionary<string, object> context, string name)
+    {
+        if (step.Context.Any(binding => binding.Key == name))
+            return (context.GetValueOrDefault(name), true);
+        if (input.PipeFields?.Any(field => field.Key == name) == true)
+            return (context.GetValueOrDefault(name), false);
+        return (input.Named.GetValueOrDefault(name), true);
+    }
+
+    private static async Task<(StepEnvelope Envelope, object? ResponseMessages)> RunWithInputsAsync(
+        IExpertRunner runner, Step step, string key, ExpertDefinition expert, Dictionary<string, object> context,
+        IReadOnlyDictionary<string, object> inputs, IReadOnlyDictionary<string, object> before,
+        IReadOnlyList<ChatMessage>? turn, MissionAttempt attempt, bool inParallel, CancellationToken ct)
+    {
+        foreach (var (name, value) in inputs)
+            context[name] = value;
+        AttachTools(expert, context, attempt.Run, turn);
+        try
+        {
+            return await RunExpertAsync(runner, step, key, expert, context, attempt, inParallel, ct);
+        }
+        finally
+        {
+            foreach (var (name, value) in inputs)
+            {
+                if (!context.TryGetValue(name, out var current) || !Equals(current, value)) continue;
+                if (before.TryGetValue(name, out var original))
+                    context[name] = original;
+                else
+                    context.Remove(name);
+            }
+        }
     }
 
     private static StepInvocation ReplayLogged(PipelineStepLogEntry logged, Dictionary<string, object> context)
@@ -703,16 +742,17 @@ public sealed class PipelineRunner
 
     private static string ChildPrefix(string stepKey) => $"{stepKey}/";
 
-    // The context keys the expert added or changed, typed string or double. Other values
-    // (tool calls, structured objects) are re-derived, never logged.
+    // Record the expert's changed data values. Provider tool objects are re-derived, never logged.
     private static Dictionary<string, PipelineLoggedValue> StepWrites(
         Dictionary<string, object> before,
-        Dictionary<string, object> after)
+        Dictionary<string, object> after,
+        IReadOnlyList<KeyValuePair<string, string>>? outputs)
     {
+        var alwaysRecord = outputs?.Select(field => field.Key).ToHashSet(StringComparer.Ordinal);
         var writes = new Dictionary<string, PipelineLoggedValue>(StringComparer.Ordinal);
         foreach (var (key, value) in after)
         {
-            if (before.TryGetValue(key, out var previous) && Equals(previous, value)) continue;
+            if (alwaysRecord?.Contains(key) != true && before.TryGetValue(key, out var previous) && Equals(previous, value)) continue;
             if (PipelineLoggedValue.From(value) is { } logged) writes[key] = logged;
         }
         return writes;
@@ -734,7 +774,6 @@ public sealed class PipelineRunner
         ExpertKinds.Http        => new HttpExpertRunner(),
         ExpertKinds.Rule        => new RuleExpertRunner(),
         ExpertKinds.Onnx        => new OnnxExpertRunner(),
-        ExpertKinds.JsonExtract => new JsonExtractExpertRunner(),
         ExpertKinds.Exec        => new ExecExpertRunner(_execution.DefaultTimeout, options.ExecutionWorkspace, key, attempt),
         ExpertKinds.Search      => new SearchExpertRunner(_webSearch
                                    ?? throw new InvalidOperationException(
@@ -801,7 +840,11 @@ public sealed class PipelineRunner
         IReadOnlyList<string> MissionPath,
         int Number);
 
-    private sealed record StepOutcome(string? FailReason, MissionResult? Halt);
+    private sealed record StepInputScope(
+        IReadOnlyDictionary<string, object> Named, IReadOnlyList<KeyValuePair<string, string>>? PipeFields = null);
+
+    private sealed record StepOutcome(
+        string? FailReason, MissionResult? Halt, IReadOnlyList<KeyValuePair<string, string>>? OutputFields = null);
 
     private sealed record BranchOutcome(string? FailReason, string NamedKey, string Output, MissionResult? Halt);
 

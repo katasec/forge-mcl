@@ -77,12 +77,10 @@ if __name__ == "__main__":
     patch = score_patching(text)
 
     print(json.dumps({
-        "controls": {
-            "encryption_score": enc,
-            "access_score":     acc,
-            "logging_score":    log,
-            "patch_score":      patch,
-            "config_path":      path,
-            "controls_found":   round((enc + acc + log + patch) / 4, 2),
-        }
+        "encryption_score": enc,
+        "access_score":     acc,
+        "logging_score":    log,
+        "patch_score":      patch,
+        "config_path":      path,
+        "controls_found":   round((enc + acc + log + patch) / 4, 2),
     }))

@@ -2,12 +2,13 @@
 
 name: ReportWriter
 kind: llm
-input: Extracted review fields from FindingsExtractor
+input: Structured review from CodeReviewer
 output: Final formatted code review report
 inputKeys:
-  severity: string
-  refactor_priority: string
-  recommendations: string
+  - severity: string
+  - refactor_priority: int
+  - prose_review: string
+  - recommendations: array
 ---
 
 You are a technical report writer. Produce a final code review report.

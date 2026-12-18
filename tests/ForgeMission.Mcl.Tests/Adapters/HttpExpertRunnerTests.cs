@@ -8,20 +8,23 @@ namespace ForgeMission.Tests.Adapters;
 public class HttpExpertRunnerTests
 {
     [Fact]
-    public async Task RunAsync_PostsContextAsJsonAndReturnsEnvelope()
+    public async Task RunAsync_PostsOnlyDeclaredFieldsAndReturnsRawJson()
     {
-        var handler = new MockHttpHandler("""{"text":"scored","status":"pass"}""");
-        var runner  = new HttpExpertRunner(new HttpClient(handler));
-        var expert  = new ExpertDefinition("Scorer", "Input", "Score", "", Kind: "http", Endpoint: "http://test.local/score");
-        var context = new Dictionary<string, object> { ["proposal"] = "some input" };
+        const string body = """{"risk_score":0.72}""";
+        var handler = new MockHttpHandler(body);
+        var runner = new HttpExpertRunner(new HttpClient(handler));
+        var expert = new ExpertDefinition("Scorer", "Input", "Score", "", Kind: "http", Endpoint: "http://test.local/score",
+            InputKeys: [new("proposal", "string"), new("revision", "int")], OutputKeys: [new("risk_score", "float")]);
+        var context = new Dictionary<string, object> { ["proposal"] = "some input", ["revision"] = 2L, ["unrelated"] = "private" };
 
         var result = await runner.RunAsync(expert, context);
+        ExpertFields.Publish(expert, result, context);
 
-        Assert.Equal("scored",             result.Text);
-        Assert.Equal("pass",               result.Status);
+        Assert.Equal(body, result.Text);
+        Assert.Equal("pass", result.Status);
         Assert.Equal("http://test.local/score", handler.LastRequestUri);
-        Assert.Contains("\"proposal\"",    handler.LastRequestBody);
-        Assert.Contains("\"some input\"",  handler.LastRequestBody);
+        Assert.Equal("""{"proposal":"some input","revision":2}""", handler.LastRequestBody);
+        Assert.Equal(0.72, context["risk_score"]);
     }
 
     [Fact]
@@ -29,7 +32,7 @@ public class HttpExpertRunnerTests
     {
         var handler = new MockHttpHandler("""{"text":"too long","status":"fail","reason":"exceeds limit"}""");
         var runner  = new HttpExpertRunner(new HttpClient(handler));
-        var expert  = new ExpertDefinition("WordCheck", "Input", "Result", "", Kind: "http", Endpoint: "http://test.local/check");
+        var expert  = new ExpertDefinition("WordCheck", "Input", "Result", "", Kind: "http", Role: "judge", Endpoint: "http://test.local/check");
 
         var result = await runner.RunAsync(expert, new Dictionary<string, object>());
 
@@ -65,7 +68,7 @@ public class HttpExpertRunnerTests
     [Fact]
     public async Task RunAsync_NonJudgeReplyWithoutStatus_Passes()
     {
-        var runner = new HttpExpertRunner(new HttpClient(new MockHttpHandler("""{"text":"done"}""")));
+        var runner = new HttpExpertRunner(new HttpClient(new MockHttpHandler("done")));
         var expert = new ExpertDefinition("Worker", "In", "Out", "", Kind: "http", Endpoint: "http://test.local/w");
 
         var result = await runner.RunAsync(expert, new Dictionary<string, object>());
@@ -84,7 +87,7 @@ public class HttpExpertRunnerTests
     [Fact]
     public async Task StreamAsync_YieldsEnvelopeText()
     {
-        var handler = new MockHttpHandler("""{"text":"streamed result","status":"pass"}""");
+        var handler = new MockHttpHandler("streamed result");
         IExpertRunner runner = new HttpExpertRunner(new HttpClient(handler));
         var expert  = new ExpertDefinition("E", "In", "Out", "", Kind: "http", Endpoint: "http://test.local/e");
 

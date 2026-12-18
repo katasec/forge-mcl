@@ -12,7 +12,7 @@ public static class DurableMissionInputPolicy
         var root = ast.FindMission(rootName);
         return (root?.Params ?? []).Concat(ReachableSteps(ast, rootName)
                 .Where(step => experts.ContainsKey(step.ExpertName))
-                .SelectMany(step => experts[step.ExpertName].Inputs ?? []))
+                .SelectMany(step => (experts[step.ExpertName].InputKeys ?? []).Select(field => field.Key)))
             .Where(name => IsIdentifier(name) && !ContextKeys.IsReserved(name))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }

@@ -62,10 +62,10 @@ internal static class PipelineDefinitionFingerprint
     private static void AppendExpert(StringBuilder text, ExpertDefinition expert)
     {
         AppendMany(text, [expert.Name, expert.Input, expert.Output, expert.SystemPrompt, expert.Role, expert.Kind,
-            expert.Endpoint, expert.Check, expert.OnFail, expert.Model, expert.OutputKey, expert.Threshold,
+            expert.Endpoint, expert.Check, expert.OnFail, expert.Model, expert.Threshold,
             expert.Command, expert.Timeout]);
-        AppendMany(text, expert.Inputs ?? []); AppendMany(text, expert.Args ?? []);
-        AppendDictionary(text, expert.InputKeys); AppendDictionary(text, expert.OutputKeys);
+        AppendMany(text, expert.Args ?? []);
+        AppendFields(text, expert.InputKeys); AppendFields(text, expert.OutputKeys);
     }
 
     private static void AppendLet(StringBuilder text, LetValue value)
@@ -86,10 +86,10 @@ internal static class PipelineDefinitionFingerprint
         }
     }
 
-    private static void AppendDictionary(StringBuilder text, IReadOnlyDictionary<string, string>? values)
+    private static void AppendFields(StringBuilder text, IReadOnlyList<KeyValuePair<string, string>>? values)
     {
         Append(text, (values?.Count ?? 0).ToString(CultureInfo.InvariantCulture));
-        foreach (var pair in (values ?? new Dictionary<string, string>()).OrderBy(p => p.Key, StringComparer.Ordinal))
+        foreach (var pair in values ?? [])
         { Append(text, pair.Key); Append(text, pair.Value); }
     }
 

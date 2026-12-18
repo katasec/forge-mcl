@@ -1,8 +1,6 @@
-mission ReviewCode = {
+mission ReviewCode(repo_path) = {
     CodeAnalyser
-    -> MetricsExtractor
     -> CodeReviewer
-    -> FindingsExtractor
     -> ReportWriter
 }
 

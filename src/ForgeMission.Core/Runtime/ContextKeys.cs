@@ -48,7 +48,7 @@ internal static class ContextKeys
     internal static bool IsRuntimeDirectory(string name) => name is WorkDir or InputDir or OutputDir;
 
     internal static bool IsReserved(string name) => name is Output or Feedback or Attempt or MaxLoops
-        or History or Conversation or ApiKey or Model or Provider or Endpoint
+        or History or Conversation or Tools or ToolCalls or ApiKey or Model or Provider or Endpoint
         || IsRuntimeDirectory(name) || name.StartsWith("__", StringComparison.Ordinal)
         || name.StartsWith("FORGE_", StringComparison.Ordinal);
 }

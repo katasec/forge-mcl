@@ -8,13 +8,12 @@ public static class ExpertKinds
 {
     public const string Llm         = "llm";
     public const string Rule        = "rule";
-    public const string JsonExtract = "json_extract";
     public const string Exec        = "exec";
     public const string Onnx        = "onnx";
     public const string Http        = "http";
     public const string Search      = "search";
 
-    public static readonly IReadOnlyList<string> All = [Llm, Rule, JsonExtract, Exec, Onnx, Http, Search];
+    public static readonly IReadOnlyList<string> All = [Llm, Rule, Exec, Onnx, Http, Search];
 
     public static bool IsKnown(string? kind) => kind is not null && All.Contains(kind, StringComparer.Ordinal);
 }
