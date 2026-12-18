@@ -9,6 +9,8 @@ inputKeys:
   - vocabulary_richness: float
 ---
 
-Explain the quality score {{quality_score}} in 3–4 sentences. Lower scores are
-better. Use the word count {{word_count}}, average sentence length
-{{avg_sentence_length}}, and vocabulary richness {{vocabulary_richness}}.
+Explain the quality score {{quality_score}} in 3–4 sentences. The cutoff is
+0.5, and lower scores are better. Use the word count {{word_count}}, average
+sentence length {{avg_sentence_length}}, and vocabulary richness
+{{vocabulary_richness}}. Vocabulary richness is the number of distinct words
+divided by the total word count. A value of 1 means every counted word is unique.

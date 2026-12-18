@@ -12,6 +12,6 @@ Analyse the passage below.
 
 {{text}}
 
-Return one JSON object with word_count (number of words),
-avg_sentence_length (words per sentence), and vocabulary_richness (unique words
-divided by total words).
+Return only a raw JSON object without Markdown or code fences. Include
+word_count (number of words), avg_sentence_length (words per sentence), and
+vocabulary_richness (unique words divided by total words).
