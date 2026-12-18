@@ -7,7 +7,7 @@ experts:
   FeatureExtractor:
     source: experts
     path: experts/FeatureExtractor/expert.md
-    hash: 8ed6cc698fae8d36e1e424c9ef02b9342799e4aa545f9b018c75952acab68c85
+    hash: 84666dc8808a3b2f578b172050ee0eccdd4c32d6edb600e375b669c3859e3c88
   QualityScorer:
     source: experts
     path: experts/QualityScorer/expert.md
