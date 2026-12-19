@@ -1,14 +1,18 @@
 version: 1
 experts:
-  Backlog:
+  CodeStyleReview:
     source: experts
-    path: experts/Backlog/expert.md
-    hash: 8256a33a9d374498a57a2f083c7208878005aa546a30fae8cf814245c6aa386a
-  PhaseReview:
+    path: experts/CodeStyleReview/expert.md
+    hash: 2c9d9576b4176db360b02909f29f251fc5833bafb9373086d8d92398b7141641
+  CSharpIdiom:
     source: experts
-    path: experts/PhaseReview/expert.md
-    hash: b834557cf772dfcedf250da9a09e44c04966571c61eaeb91b44c4616794b98de
-  ScopeReview:
+    path: experts/CSharpIdiom/expert.md
+    hash: d37b93b85160b2bef669d458206c8565aa2f498db367009dcc842ed5802d63cd
+  OwnershipReview:
     source: experts
-    path: experts/ScopeReview/expert.md
-    hash: f499a183fb254330b9d342287afc287bb23591f23dff6d001ca4ba0ff9a7b841
+    path: experts/OwnershipReview/expert.md
+    hash: 82a533a187b18564cbe7f340b1140a629f3440ee48ddaec393bd953ab0a9f48a
+  StructureBacklog:
+    source: experts
+    path: experts/StructureBacklog/expert.md
+    hash: 4f5de64f9a5d345455ce0b23067ac8ad6fbbcd7e47df4791a2ac77ccf7f8a1bb

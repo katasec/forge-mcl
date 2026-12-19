@@ -1,9 +1,10 @@
-mission DotnetDeslop(request, phase, evidence) = {
+mission DotnetDeslop(request, repo, hub, scope, branch, inventory, callers, context, csharp_expert) = {
     parallel {
-        PhaseReview
-        ScopeReview
+        CSharpIdiom
+        OwnershipReview
+        CodeStyleReview
     }
-    -> Backlog
+    -> StructureBacklog
 }
 
 output(DotnetDeslop)

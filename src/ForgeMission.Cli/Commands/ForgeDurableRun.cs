@@ -37,6 +37,7 @@ internal static class ForgeDurableRun
         var package = await app.MissionConversations.PrepareSelectedPackageAsync(
             selector, Directory.GetCurrentDirectory(), ociBase, ct);
         RunInputs.RequireNotRoot(inputs, package.RootInputName);
+        inputs = await RunSkills.BindAsync(package, selector, inputs, ct);
         var report = new ImmediateProgress(message => Console.Error.WriteLine($"error: {message}"));
         var started = await app.MissionConversations.StartAsync(projectFile, package, report, ct);
         await using var conversation = started.Conversation

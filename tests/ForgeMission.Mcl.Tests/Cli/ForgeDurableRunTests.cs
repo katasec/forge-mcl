@@ -43,13 +43,19 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.True(routes.IndexOf("/api/AttachMissionHands") is >= 0 and var attach &&
             attach < routes.IndexOf("/api/SubmitMissionTurn"), string.Join(", ", routes));
         Assert.Contains("/api/ClaimMissionHandsWork", routes);
-        Assert.Equal(MissionHandsProfile.ProjectWorkspace, host.Launch!.Profile);
+        Assert.Equal(MissionHandsProfile.ProjectWorkspaceAndTerminal, host.Launch!.Profile);
+        Assert.Null(host.Launch.Package!.Selection);
     }
 
     [Fact]
     public async Task The_hosted_reviewer_runs_tool_free_in_the_existing_project_and_returns_its_verdict()
     {
         var projectFile = await WriteProjectAsync("Review@1");
+        await File.AppendAllTextAsync(Path.Combine(_home, "forge.toml"), """
+            [providers.default]
+            provider = "anthropic"
+            model = "claude-opus-5-5"
+            """);
         var declaration = await File.ReadAllBytesAsync(projectFile);
         using var host = new RunHost(_projectId, reviewHands: true);
         using var console = new ConsoleCapture();
@@ -58,8 +64,16 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         Assert.Equal((0, "done\n"), (exit, console.Out));
         Assert.Collection(host.Created,
-            primary => Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspace), (primary.ProjectId, primary.Launch.Profile)),
-            review => Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile)));
+            primary =>
+            {
+                Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspaceAndTerminal), (primary.ProjectId, primary.Launch.Profile));
+                Assert.Equal(new MissionModelSelection("anthropic", "claude-opus-5-5"), primary.Launch.Package!.Selection);
+            },
+            review =>
+            {
+                Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile));
+                Assert.Null(review.Launch.Package!.Selection);
+            });
         Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
         var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
         using var reviewInput = JsonDocument.Parse(reviewed.Text!);
@@ -245,6 +259,47 @@ public sealed class ForgeDurableRunTests : IDisposable
         finally { Directory.SetCurrentDirectory(previous); }
 
         Assert.Empty(host.Requests);
+    }
+
+    [Fact]
+    public async Task Missing_skill_is_named_before_hosted_admission()
+    {
+        await using var harness = ForgeCliHarness.Start();
+        var stub = await harness.StartStubAsync(_ => new StubResponse(500, "controlled stop"));
+        harness.SignIn("https://example.invalid");
+        harness.WriteConfig($$"""{"api": {"endpoint":"{{stub.Address}}" } }""");
+        var args = harness.WriteLocalRun();
+        var skill = "test-skill-" + Guid.NewGuid().ToString("N");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
+            $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
+
+        var result = await harness.RunAsync(args);
+
+        Assert.Equal((1, ""), (result.ExitCode, result.StandardOutput));
+        Assert.Contains($"Required skill '{skill}' is not installed.", result.StandardError);
+        Assert.Empty(stub.Requests);
+        Assert.Empty(harness.Proxy.Attempts);
+    }
+
+    [Fact]
+    public async Task A_caller_cannot_override_a_required_skill_input()
+    {
+        await using var harness = ForgeCliHarness.Start();
+        harness.SignIn("https://example.invalid");
+        var args = harness.WriteLocalRun();
+        var skill = "test-skill-" + Guid.NewGuid().ToString("N");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
+            $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
+
+        var result = await harness.RunAsync([.. args, "--input", "skill_text=override"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"required skill '{skill}' owns input 'skill_text'", result.StandardError);
+        Assert.Empty(harness.Proxy.Attempts);
     }
 
     private async Task<string> WriteProjectAsync(string mission)

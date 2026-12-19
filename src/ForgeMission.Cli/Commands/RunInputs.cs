@@ -54,10 +54,19 @@ internal static class RunInputs
         {
             if (input.Text is not null) { strings[input.Name] = input.Text; continue; }
             var bytes = await File.ReadAllBytesAsync(input.FilePath!, ct);
-            if (Text(bytes) is { } text) strings[input.Name] = TextWithinLimit(input, text);
+            if (Text(bytes) is { } text) strings[input.Name] = TextWithinLimit($"--input {input.Name}", text);
             else files[input.Name] = await upload(input.Name, bytes);
         }
         return new MissionNamedInputs(strings, files);
+    }
+
+    internal static async Task<string> ReadRequiredTextAsync(string path, string description, CancellationToken ct)
+    {
+        if (new FileInfo(path).Length > ConversationBodyLimits.MaxBodyBytes)
+            throw TextLimitError(description);
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        var text = Text(bytes) ?? throw new ArgumentException($"{description}: expected a UTF-8 text file.");
+        return TextWithinLimit(description, text);
     }
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -71,9 +80,12 @@ internal static class RunInputs
     }
 
     // Text inputs travel in the turn's body, which ForgeAPI caps at 4 MiB.
-    private static string TextWithinLimit(Input input, string text) =>
+    private static string TextWithinLimit(string description, string text) =>
         Encoding.UTF8.GetByteCount(text) <= ConversationBodyLimits.MaxBodyBytes ? text
-            : throw new ArgumentException($"--input {input.Name}: text file is larger than {ConversationBodyLimits.MaxBodyBytes / (1024 * 1024)} MiB.");
+            : throw TextLimitError(description);
+
+    private static ArgumentException TextLimitError(string description) =>
+        new($"{description}: text file is larger than {ConversationBodyLimits.MaxBodyBytes / (1024 * 1024)} MiB.");
 
     private static string FilePath(string name, string path, string invocationDirectory)
     {
