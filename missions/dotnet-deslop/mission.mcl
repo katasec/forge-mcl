@@ -1,10 +1,10 @@
 mission DotnetDeslop(request, repo, hub, scope, branch, inventory, callers, context, csharp_expert) = {
     parallel {
-        CSharpIdiom using opus55
-        OwnershipReview using opus55
-        CodeStyleReview using opus55
+        CSharpIdiom
+        OwnershipReview
+        CodeStyleReview
     }
-    -> StructureBacklog using opus55
+    -> StructureBacklog
 }
 
 output(DotnetDeslop)

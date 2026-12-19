@@ -1,2 +1,6 @@
 [package]
 assets = ["forge.skills.json"]
+
+[providers.default]
+provider = "anthropic"
+model = "claude-opus-5-5"

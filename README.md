@@ -31,9 +31,10 @@ forge init mission.mcl
 forge run mission.mcl "<prompt>"
 ```
 
-The mission reasons in the cloud. Hands is on: agent experts can Read/Write/Edit files inside the
-project folder, and nowhere else; terminal tools are not granted. Without a `forge.project.json`
-(or `--project <file>`), `forge run` stops with a message. See
+The mission reasons in the cloud. Set `provider` and `model` in `forge.toml` to choose the hosted
+model. With declared project folders, Hands offers reviewed file tools and Bash. File tools are
+confined to the declared folders. Bash starts in the first folder and runs with the local user's
+permissions. `forge run` opens `forge.project.json` or the file passed to `--project`. See
 [run boundaries](src/ForgeMission.Cli/README.md#important-flows-and-constraints).
 
 ## CLI releases

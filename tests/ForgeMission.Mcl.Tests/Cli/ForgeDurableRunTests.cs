@@ -43,13 +43,19 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.True(routes.IndexOf("/api/AttachMissionHands") is >= 0 and var attach &&
             attach < routes.IndexOf("/api/SubmitMissionTurn"), string.Join(", ", routes));
         Assert.Contains("/api/ClaimMissionHandsWork", routes);
-        Assert.Equal(MissionHandsProfile.ProjectWorkspace, host.Launch!.Profile);
+        Assert.Equal(MissionHandsProfile.ProjectWorkspaceAndTerminal, host.Launch!.Profile);
+        Assert.Null(host.Launch.Package!.Selection);
     }
 
     [Fact]
     public async Task The_hosted_reviewer_runs_tool_free_in_the_existing_project_and_returns_its_verdict()
     {
         var projectFile = await WriteProjectAsync("Review@1");
+        await File.AppendAllTextAsync(Path.Combine(_home, "forge.toml"), """
+            [providers.default]
+            provider = "anthropic"
+            model = "claude-opus-5-5"
+            """);
         var declaration = await File.ReadAllBytesAsync(projectFile);
         using var host = new RunHost(_projectId, reviewHands: true);
         using var console = new ConsoleCapture();
@@ -58,8 +64,16 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         Assert.Equal((0, "done\n"), (exit, console.Out));
         Assert.Collection(host.Created,
-            primary => Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspace), (primary.ProjectId, primary.Launch.Profile)),
-            review => Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile)));
+            primary =>
+            {
+                Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspaceAndTerminal), (primary.ProjectId, primary.Launch.Profile));
+                Assert.Equal(new MissionModelSelection("anthropic", "claude-opus-5-5"), primary.Launch.Package!.Selection);
+            },
+            review =>
+            {
+                Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile));
+                Assert.Null(review.Launch.Package!.Selection);
+            });
         Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
         var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
         using var reviewInput = JsonDocument.Parse(reviewed.Text!);

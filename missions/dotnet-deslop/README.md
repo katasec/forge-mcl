@@ -6,11 +6,11 @@ Run discovery from the [Stage 1 playbook](https://github.com/katasec/mission-con
 
 The three agent experts use the recorded C# idiom, ownership, and code style assignments from the [cs-anything review](https://github.com/katasec/mission-control-language/blob/main/docs/playbooks/runs/dotnet-deslop/cs-anything-src/2026-11-28-145026/phase-1-backlog.md). Each reviewer inspects the repository independently. The final expert merges, splits, and sequences their findings using the playbook's D2–D4 instructions.
 
-The mission requests the `opus55` profile on every step. The current hosted service admits only `default` and `anthropic`, so this replay is blocked pending profile and client terminal support.
+All four steps use the `[providers.default]` entry in `forge.toml`, which selects Anthropic `claude-opus-5-5` for the hosted run. Use a Forge CLI with hosted model selection, required skills and reviewed Bash support. The separate Hands reviewer uses the hosted default model.
 
 The original C# reviewer called Claude Code's Skill tool. Forge supplies the installed skill as a reference after the assignment. Forge also schedules tool-enabled branches one at a time within the parallel block. Account for both differences when comparing runs.
 
-The replay requires Claude Opus 5.5 (`claude-opus-5-5`), the installed `csharp-expert` skill, and client access to enumerate files, read numbered lines, and search source and tests for callers. Use a Forge CLI with required-skill support. Give reviewers the target repository and the mission-control hub containing the personas, their README, and the code style guide. For the historical comparison, use cs-anything at `223761aa23bb43f6a9c5a853f187caa869ca66b8` and the hub documents from `e5d69d20`.
+Install the `csharp-expert` skill and declare the target repository and the mission-control hub containing the personas, their README, and the code style guide in the Forge project's `folders`. Hands reviews requests to enumerate files, read numbered lines, and search source and tests for callers. For the historical comparison, use cs-anything at `223761aa23bb43f6a9c5a853f187caa869ca66b8` and the hub documents from `e5d69d20`.
 
 | Input | Value for the recorded run |
 |---|---|

@@ -85,6 +85,10 @@ flowchart LR
   Conversation Host, readable after the CLI exits. A missing project stops with the Client's one
   message naming `forge project create`. The final answer goes to stdout; diagnostics, the
   `--verbose` transcript and the conversation ID go to stderr.
+- **Hosted model selection.** In `forge.toml`, set the `provider` and `model` in `[providers.default]`
+  or the one named profile used by the mission's LLM steps. The hosted run pins that pair and uses
+  server-managed credentials and endpoints. Missions without a matching declaration use their
+  legacy hosted binding.
 - **Named inputs:** `--input name=value` (text) and `--input name=@file` (one file; a folder is
   refused) are repeatable. A text file's contents become the input, so `{{name}}` is the file's text
   (at most 4 MiB). A binary file (not UTF-8, or containing a NUL byte) is uploaded instead (at most
@@ -99,11 +103,13 @@ flowchart LR
   refuses a missing skill before creating a hosted conversation. This uses the existing
   named-input transport. A registry mission that declares local skills must be checked
   out and invoked through its local mission file.
-- **Hands:** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
-  tool-free reviewer on the configured ForgeAPI to compare each claimed Hands request with the
-  original user prompt. A relevant verdict lets the request proceed to Bob, where Core's
+- **Hands.** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
+  tool-free reviewer on the hosted default model to compare each claimed request with the original
+  user prompt. A relevant verdict lets the request proceed to Bob. Core's
   [`WorkspaceGuard`](../ForgeMission.Core/Tools/WorkspaceGuard.cs) confines Read, Write, and Edit to
-  the project's declared folders. Hands reports print on stderr as `error: …`.
+  the project's declared folders. Bash starts in the first declared folder and runs under the
+  local user's shell permissions and environment. Empty projects get `NoHands`. Hands reports print
+  on stderr as `error: …`.
 - **Composition:** `Program` registers the commands; each command file wires existing owners. Provider and search behavior belong in
   [Chat Clients](../ForgeMission.ChatClients/README.md) and [Scout](../ForgeMission.Scout/README.md);
   OCI retrieval belongs in [Mission Registry](../ForgeMission.MissionRegistry/README.md).
