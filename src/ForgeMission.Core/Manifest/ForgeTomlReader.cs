@@ -33,10 +33,11 @@ public static class ForgeTomlReader
     private static ForgeManifest Parse(string[] lines, string path, bool distributionOnly)
     {
         var rows = ReadRows(lines, path, distributionOnly);
+        var profiles = distributionOnly ? rows.Profiles.Where(profile => profile.Value.Count > 0) : rows.Profiles;
         return new ForgeManifest
         {
             Experts = rows.Experts,
-            Providers = BuildProviders(rows.Profiles, path),
+            Providers = BuildProviders(profiles, path),
             Execution = BuildExecution(rows.Execution, path),
             Capabilities = new CapabilityConfig { Artifacts = BuildArtifactCapabilities(rows.Inputs, rows.Modes, path) },
             Package = new PackageConfig(rows.Assets),
@@ -56,9 +57,9 @@ public static class ForgeTomlReader
                 section = ReadSection(line, rows, distributionOnly, index + 1, path);
                 continue;
             }
-            if (distributionOnly && section.Name is not ("experts" or "package")) continue;
-            var (key, value) = ReadAssignment(line, lines, ref index, section, distributionOnly, path);
-            AddRow(rows, section, key, value, index + 1, path);
+            if (distributionOnly && section.Name is not ("experts" or "package") && section is not { Name: "providers", Key: not null }) continue;
+            if (ReadAssignment(line, lines, ref index, section, distributionOnly, path) is { } assignment)
+                AddRow(rows, section, assignment.Key, assignment.Value, index + 1, path);
         }
         return rows;
     }
@@ -67,13 +68,13 @@ public static class ForgeTomlReader
     {
         if (!line.EndsWith(']')) throw new ForgeTomlException($"Line {number}: malformed section header", path);
         var header = line[1..^1].Trim();
-        if (distributionOnly) return new(header);
         if (header.StartsWith("providers.", StringComparison.Ordinal))
         {
             var name = SectionName(header, "providers.", "provider", number, path);
             rows.Profiles[name] = new(StringComparer.Ordinal);
             return new("providers", name);
         }
+        if (distributionOnly) return new(header);
         if (header.StartsWith("capabilities.artifacts.inputs.", StringComparison.Ordinal))
         {
             var name = SectionName(header, "capabilities.artifacts.inputs.", "artifact input", number, path);
@@ -96,17 +97,34 @@ public static class ForgeTomlReader
         return name;
     }
 
-    private static (string Key, TomlValue Value) ReadAssignment(string line, string[] lines, ref int index,
+    private static (string Key, TomlValue Value)? ReadAssignment(string line, string[] lines, ref int index,
         ManifestSection section, bool distributionOnly, string path)
     {
         var equals = line.IndexOf('=');
         if (equals <= 0) throw new ForgeTomlException($"Line {index + 1}: expected key = value", path);
+        var key = line[..equals].Trim();
+        var hostedProfile = distributionOnly && section.Name == "providers";
+        if (hostedProfile && key is not ("provider" or "model")) return null;
+
         var raw = line[(equals + 1)..].Trim();
         if (raw.StartsWith('[') && !raw.EndsWith(']')) raw = ReadMultilineArray(raw, lines, ref index, path);
         if ((distributionOnly || section.Name == "package") && raw.StartsWith("env(", StringComparison.Ordinal))
-            throw new ForgeTomlException($"Line {index + 1}: distribution metadata must be literal", path);
-        return (line[..equals].Trim(), ResolveValue(raw, index + 1, path));
+            return hostedProfile && key == "model"
+                ? (key, ResolveHostedModel(raw, index + 1, path))
+                : throw new ForgeTomlException($"Line {index + 1}: distribution metadata must be literal", path);
+        return (key, ResolveValue(raw, index + 1, path));
     }
+
+    private static TomlValue ResolveHostedModel(string raw, int lineNum, string path)
+    {
+        var parts = ReadEnvArguments(raw, lineNum, path);
+        if (parts.Length != 2 || parts[0].Trim() != "\"MCL_MODEL\"" || !IsLiteralString(parts[1].Trim()))
+            throw new ForgeTomlException($"Line {lineNum}: hosted model expressions require env(\"MCL_MODEL\", \"literal fallback\")", path);
+        return ResolveEnvValue(parts);
+    }
+
+    private static bool IsLiteralString(string value) => value.Length >= 2 && value[0] == '"' && value[^1] == '"'
+        && !value.AsSpan(1, value.Length - 2).Contains('"');
 
     private static void AddRow(ManifestRows rows, ManifestSection section, string key, TomlValue value, int number, string path)
     {
@@ -133,7 +151,7 @@ public static class ForgeTomlReader
         }
     }
 
-    private static Dictionary<string, ProviderProfile> BuildProviders(Dictionary<string, Dictionary<string, string>> profiles, string path)
+    private static Dictionary<string, ProviderProfile> BuildProviders(IEnumerable<KeyValuePair<string, Dictionary<string, string>>> profiles, string path)
     {
         var providers = new Dictionary<string, ProviderProfile>(StringComparer.Ordinal);
         foreach (var (name, rows) in profiles)
@@ -181,7 +199,7 @@ public static class ForgeTomlReader
     private static TomlValue ResolveValue(string raw, int lineNum, string path)
     {
         if (raw.StartsWith("env(", StringComparison.Ordinal))
-            return ResolveEnvCall(raw, lineNum, path);
+            return ResolveEnvValue(ReadEnvArguments(raw, lineNum, path));
 
         if (raw.StartsWith('"') && raw.EndsWith('"') && raw.Length >= 2)
             return TomlValue.String(raw[1..^1]);
@@ -199,14 +217,17 @@ public static class ForgeTomlReader
             $"Line {lineNum}: value must be a quoted string, env() call, string array, integer, or boolean", path);
     }
 
-    // env("VAR") or env("VAR", "default"): the variable's value, else the default, else empty.
-    private static TomlValue ResolveEnvCall(string raw, int lineNum, string path)
+    private static string[] ReadEnvArguments(string raw, int lineNum, string path)
     {
         if (!raw.EndsWith(')'))
             throw new ForgeTomlException($"Line {lineNum}: malformed env() call", path);
 
-        var inner   = raw[4..^1];
-        var parts   = SplitArgs(inner);
+        return SplitArgs(raw[4..^1]);
+    }
+
+    // env("VAR") or env("VAR", "default"): the variable's value, else the default, else empty.
+    private static TomlValue ResolveEnvValue(string[] parts)
+    {
         var varName = parts[0].Trim().Trim('"');
         var def     = parts.Length > 1 ? parts[1].Trim().Trim('"') : null;
 

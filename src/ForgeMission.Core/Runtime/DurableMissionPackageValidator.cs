@@ -19,13 +19,19 @@ public static class DurableMissionPackageValidator
     public const string DefaultProviderProfile = "default";
 
     public static bool TryCreate(string missionSource, IReadOnlyList<DurableResolvedExpertInput> resolvedExperts,
-        IReadOnlyList<DurableMissionAssetInput> assets, out DurableMissionPackageInput? package, out string? reason)
+        IReadOnlyList<DurableMissionAssetInput> assets, out DurableMissionPackageInput? package, out string? reason) =>
+        TryCreate(missionSource, resolvedExperts, assets, null, out package, out reason);
+
+    public static bool TryCreate(string missionSource, IReadOnlyList<DurableResolvedExpertInput> resolvedExperts,
+        IReadOnlyList<DurableMissionAssetInput> assets, IReadOnlyDictionary<string, ProviderProfile>? providers,
+        out DurableMissionPackageInput? package, out string? reason)
     {
         package = null;
         reason = null;
         try
         {
-            var root = MclParser.Parse(missionSource).Missions.FirstOrDefault();
+            var ast = MclParser.Parse(missionSource);
+            var root = ast.Missions.FirstOrDefault();
             if (root is null)
             {
                 reason = "The durable package has no root mission.";
@@ -34,14 +40,12 @@ public static class DurableMissionPackageValidator
 
             var raw = new DurableMissionPackageInput(CurrentFormatVersion, "", missionSource, root.Name,
                 root.Params.FirstOrDefault() ?? "", resolvedExperts, assets);
-            if (!ValidShape(raw))
-            {
-                reason = "The durable package shape is invalid.";
+            if (!TryValidateShape(raw, out reason) || !TryValidateContent(raw, ast, providers, out var validated, out reason))
                 return false;
-            }
 
+            raw = validated!.Input;
             raw = raw with { PackageHash = ComputeHash(raw) };
-            if (!TryValidate(raw, out _, out reason)) return false;
+            if (!TryValidateBudget(raw, out reason)) return false;
 
             package = raw;
             return true;
@@ -57,12 +61,7 @@ public static class DurableMissionPackageValidator
         out ValidatedDurableMissionPackage? validated, out string? reason)
     {
         validated = null;
-        reason = null;
-        if (!ValidShape(package))
-        {
-            reason = "The durable package shape is invalid.";
-            return false;
-        }
+        if (!TryValidateShape(package, out reason)) return false;
 
         if (!string.Equals(package.PackageHash, ComputeHash(package), StringComparison.OrdinalIgnoreCase))
         {
@@ -70,16 +69,18 @@ public static class DurableMissionPackageValidator
             return false;
         }
 
-        if (JsonSerializer.SerializeToUtf8Bytes(package, DurablePackageJsonContext.Default.DurableMissionPackageInput).Length > MaxPackageUtf8Bytes)
-        {
-            reason = $"The serialized durable package exceeds {MaxPackageUtf8Bytes / (1024 * 1024)} MiB.";
-            return false;
-        }
+        return TryValidateBudget(package, out reason) && TryValidateContent(package, null, null, out validated, out reason);
+    }
 
+    private static bool TryValidateContent(DurableMissionPackageInput package, MclProgram? ast,
+        IReadOnlyDictionary<string, ProviderProfile>? providers, out ValidatedDurableMissionPackage? validated, out string? reason)
+    {
+        validated = null;
+        reason = null;
         try
         {
             var experts = ParseExperts(package);
-            var ast = MclParser.Parse(package.MissionSource);
+            ast ??= MclParser.Parse(package.MissionSource);
             MissionValidator.Validate(ast, experts, missionFilePath: "mission.mcl",
                 expertMarkdownByName: package.ResolvedExperts.ToDictionary(e => e.Name, e => e.ExpertMarkdown, StringComparer.Ordinal));
             ValidateSemantics(package, ast);
@@ -88,6 +89,12 @@ public static class DurableMissionPackageValidator
             var profiles = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
                 .Where(step => experts.TryGetValue(step.ExpertName, out var expert) && expert.Kind == ExpertKinds.Llm)
                 .Select(step => step.Using ?? DefaultProviderProfile).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var selection = ResolveSelection(package.Selection, profiles, providers);
+            if (selection != package.Selection)
+            {
+                package = package with { Selection = selection };
+                if (!TryValidateShape(package, out reason)) return false;
+            }
             validated = new(package, ast, experts, names, profiles);
             return true;
         }
@@ -97,6 +104,18 @@ public static class DurableMissionPackageValidator
             reason = $"The durable package is invalid: {exception.Message}";
             return false;
         }
+    }
+
+    private static DurableModelSelection? ResolveSelection(DurableModelSelection? selection, IReadOnlyList<string> profiles,
+        IReadOnlyDictionary<string, ProviderProfile>? providers)
+    {
+        if (selection is null && (providers is null || !profiles.Any(providers.ContainsKey))) return null;
+        if (profiles.Count != 1)
+            throw new InvalidOperationException("A durable model selection requires exactly one reachable LLM provider profile.");
+        if (selection is not null) return selection;
+
+        var profile = providers![profiles[0]] ?? throw new InvalidOperationException("The declared provider profile is missing.");
+        return new(profile.Provider, profile.Model);
     }
 
     public static bool TryValidateInputNames(ValidatedDurableMissionPackage package,
@@ -153,7 +172,27 @@ public static class DurableMissionPackageValidator
             }
         }
 
+        if (package.Selection is { } selection)
+        {
+            Append(canonical, "selection");
+            Append(canonical, selection.Provider);
+            Append(canonical, selection.Model);
+        }
+
         return Hash(Encoding.UTF8.GetBytes(canonical.ToString()));
+    }
+
+    private static bool TryValidateShape(DurableMissionPackageInput package, out string? reason)
+    {
+        reason = ValidShape(package) ? null : "The durable package shape is invalid.";
+        return reason is null;
+    }
+
+    private static bool TryValidateBudget(DurableMissionPackageInput package, out string? reason)
+    {
+        var size = JsonSerializer.SerializeToUtf8Bytes(package, DurablePackageJsonContext.Default.DurableMissionPackageInput).Length;
+        reason = size <= MaxPackageUtf8Bytes ? null : $"The serialized durable package exceeds {MaxPackageUtf8Bytes / (1024 * 1024)} MiB.";
+        return reason is null;
     }
 
     private static bool ValidShape(DurableMissionPackageInput? package) => package is not null
@@ -161,7 +200,11 @@ public static class DurableMissionPackageValidator
         && !string.IsNullOrWhiteSpace(package.RootMissionName) && package.RootInputName is not null
         && package.PackageHash is not null && package.ResolvedExperts is not null
         && package.ResolvedExperts.All(ValidExpertShape) && (package.Assets ?? []).All(ValidAssetShape)
+        && (package.Selection is not { } selection || ValidModelToken(selection.Provider) && ValidModelToken(selection.Model))
         && MinimumContentBytes(package) <= MaxPackageUtf8Bytes;
+
+    private static bool ValidModelToken(string? token) => !string.IsNullOrEmpty(token)
+        && !token.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
 
     private static bool ValidExpertShape(DurableResolvedExpertInput? expert) => expert is not null
         && !string.IsNullOrWhiteSpace(expert.Name) && !string.IsNullOrWhiteSpace(expert.LockSource)
@@ -174,6 +217,7 @@ public static class DurableMissionPackageValidator
     // The source-generated serialization above remains the authoritative JSON/base64 measurement.
     private static long MinimumContentBytes(DurableMissionPackageInput package) => (long)package.MissionSource.Length
         + package.RootMissionName.Length + package.RootInputName.Length + package.PackageHash.Length
+        + (package.Selection?.Provider.Length ?? 0) + (package.Selection?.Model.Length ?? 0)
         + package.ResolvedExperts.Sum(e => (long)e.Name.Length + e.LockSource.Length + e.LockPath.Length + e.LockHash.Length + e.ExpertMarkdown.Length)
         + (package.Assets ?? []).Sum(a => (long)a.Path.Length + a.ContentType.Length + a.Sha256.Length + a.Bytes.LongLength);
 
@@ -288,7 +332,12 @@ public sealed record DurableMissionAssetInput(string Path, string ContentType, b
 [method: JsonConstructor]
 public sealed record DurableMissionPackageInput(int FormatVersion, string PackageHash, string MissionSource,
     string RootMissionName, string RootInputName, IReadOnlyList<DurableResolvedExpertInput> ResolvedExperts,
-    IReadOnlyList<DurableMissionAssetInput>? Assets = null);
+    IReadOnlyList<DurableMissionAssetInput>? Assets = null)
+{
+    public DurableModelSelection? Selection { get; init; }
+}
+
+public sealed record DurableModelSelection(string Provider, string Model);
 public sealed record ValidatedDurableMissionPackage(DurableMissionPackageInput Input, MclProgram Ast,
     Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames);
 
