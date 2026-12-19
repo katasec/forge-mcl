@@ -41,11 +41,11 @@ public class ForgeTomlReaderTests : IDisposable
     }
 
     [Fact]
-    public void Distribution_excludes_provider_execution_and_capabilities_without_environment_evaluation()
+    public void Distribution_excludes_key_only_profiles_execution_and_capabilities_without_evaluation()
     {
         var path = WriteTempManifest("""
             [providers.default]
-            apiKey = env("PHASE76_MISSING_PROVIDER_KEY")
+            apiKey = env(
             [execution]
             backend = env("PHASE76_MISSING_BACKEND")
             [capabilities.artifacts.inputs.source_file]
@@ -70,9 +70,50 @@ public class ForgeTomlReaderTests : IDisposable
         finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
     }
 
+    [Fact]
+    public void Distribution_reads_provider_and_model_without_evaluating_credentials_or_endpoint()
+    {
+        var path = WriteTempManifest("""
+            [providers.default]
+            provider = "anthropic"
+            model = "claude-opus-5-5"
+            apiKey = env(
+            endpoint = env(
+            """);
+
+        var profile = ForgeTomlReader.TryReadDistribution(path)!.Providers["default"];
+
+        Assert.Equal("anthropic", profile.Provider);
+        Assert.Equal("claude-opus-5-5", profile.Model);
+        Assert.Null(profile.ApiKey);
+        Assert.Null(profile.Endpoint);
+    }
+
+    [Theory]
+    [InlineData(null, "gpt-4o-mini")]
+    [InlineData("gpt-4o", "gpt-4o")]
+    public void Distribution_model_uses_MCL_MODEL_or_its_literal_fallback(string? value, string expected)
+    {
+        var path = WriteTempManifest("""
+            [providers.default]
+            provider = "openai"
+            model = env("MCL_MODEL", "gpt-4o-mini")
+            """);
+        var previous = Environment.GetEnvironmentVariable("MCL_MODEL");
+        try
+        {
+            Environment.SetEnvironmentVariable("MCL_MODEL", value);
+            Assert.Equal(expected, ForgeTomlReader.TryReadDistribution(path)!.Providers["default"].Model);
+        }
+        finally { Environment.SetEnvironmentVariable("MCL_MODEL", previous); }
+    }
+
     [Theory]
     [InlineData("[experts]\nReader = env(\"PHASE76\")")]
     [InlineData("[package]\nassets = env(\"PHASE76\")")]
+    [InlineData("[providers.default]\nprovider = \"openai\"\nmodel = env(\"UNAPPROVED\", \"gpt-4o-mini\")")]
+    [InlineData("[providers.default]\nprovider = \"openai\"\nmodel = env(\"MCL_MODEL\", env(\"UNAPPROVED\"))")]
+    [InlineData("[providers.default]\nprovider = env(\"MCL_MODEL\", \"openai\")\nmodel = \"gpt-4o-mini\"")]
     public void Distribution_rejects_selected_environment_expressions(string source)
     {
         var path = WriteTempManifest(source);

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ForgeMission.Core.Manifest;
 using ForgeMission.Core.Runtime;
 
 namespace ForgeMission.Tests.Runtime;
@@ -27,6 +28,7 @@ public class DurableMissionPackageValidatorTests
         var (json, restored) = RoundTrip(original);
         AssertSameHashAndValid(original, restored);
         Assert.DoesNotContain("\"assets\"", json);
+        Assert.DoesNotContain("\"selection\"", json);
         Assert.Null(restored.Assets);
         var explicitNull = JsonSerializer.Deserialize(json[..^1] + ",\"assets\":null}", PackageTestJsonContext.Default.DurableMissionPackageInput)!;
         Assert.Equal(original.PackageHash, DurableMissionPackageValidator.ComputeHash(explicitNull));
@@ -191,6 +193,70 @@ public class DurableMissionPackageValidatorTests
 
         Assert.True(DurableMissionPackageValidator.TryValidate(package, out var validated, out var reason), reason);
         Assert.Equal(["anthropic", "default"], validated!.ProviderProfileNames);
+    }
+
+    [Theory]
+    [InlineData("", "default")]
+    [InlineData(" using review", "review")]
+    public void Construction_pins_the_reachable_profile_and_hashes_only_its_pair(string usingClause, string profileName)
+    {
+        var source = $"mission Root(message) = {{ Child }}\nmission Child = {{ Reader{usingClause} }}\nmission Unused = {{ Reader using ignored }}";
+        var entry = Package(source, "Root", "message", "Reader").ResolvedExperts;
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            [profileName] = new() { Provider = "anthropic", Model = "claude-opus-5-5", ApiKey = "exclude-key", Endpoint = "exclude-endpoint" },
+            ["ignored"] = new() { Provider = "openai", Model = "gpt-4o" },
+        };
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(source, entry, [], profiles, out var package, out var reason), reason);
+
+        var (json, restored) = RoundTrip(package!);
+        AssertSameHashAndValid(package!, restored);
+        Assert.Equal(new DurableModelSelection("anthropic", "claude-opus-5-5"), restored.Selection);
+        Assert.DoesNotContain("exclude-", json);
+        Assert.DoesNotContain("gpt-4o", json);
+        Assert.NotEqual(restored.PackageHash, DurableMissionPackageValidator.ComputeHash(restored with { Selection = null }));
+        Assert.False(DurableMissionPackageValidator.TryValidate(restored with { Selection = new("openai", "gpt-4o") }, out _, out reason));
+        Assert.Contains("hash", reason);
+    }
+
+    [Fact]
+    public void Construction_without_a_reachable_declaration_retains_the_original_hash()
+    {
+        var original = RootPackage();
+        var profiles = new Dictionary<string, ProviderProfile> { ["unused"] = new() { Provider = "openai", Model = "gpt-4o" } };
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out var package, out var reason), reason);
+
+        Assert.Null(package!.Selection);
+        Assert.Equal(original.PackageHash, package.PackageHash);
+    }
+
+    [Fact]
+    public void Construction_rejects_a_TOML_selection_with_mixed_reachable_profiles()
+    {
+        var original = Package("mission Root(message) = { Reader using first -> Reader }", "Root", "message", "Reader");
+        var profiles = new Dictionary<string, ProviderProfile> { ["first"] = new() { Provider = "openai", Model = "gpt-4o" } };
+
+        Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out _, out var reason));
+        Assert.Contains("exactly one reachable LLM provider profile", reason);
+
+        var rehashed = Rehash(original with { Selection = new("openai", "gpt-4o") });
+        Assert.False(DurableMissionPackageValidator.TryValidate(rehashed, out _, out reason));
+        Assert.Contains("exactly one reachable LLM provider profile", reason);
+    }
+
+    [Theory]
+    [InlineData("", "gpt-4o")]
+    [InlineData("openai", "gpt 4o")]
+    public void Invalid_selection_tokens_are_rejected(string provider, string model)
+    {
+        var original = Rehash(RootPackage() with { Selection = new(provider, model) });
+
+        Assert.False(DurableMissionPackageValidator.TryValidate(original, out _, out var reason));
+        Assert.Contains("shape", reason);
     }
 
     private static DurableMissionPackageInput Package(string source, string mission, string input, params string[] experts)
