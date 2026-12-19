@@ -1,28 +1,32 @@
 # .NET De-slop
 
-Run the discovery step from the [Stage 1 .NET playbook](https://github.com/katasec/mission-control-language/blob/main/docs/playbooks/dotnet-deslop.md). Each run takes one phase of one scoped review and returns a backlog in dependency order.
+Run discovery from the [Stage 1 playbook](https://github.com/katasec/mission-control-language/blob/main/docs/playbooks/dotnet-deslop.md). Each phase produces an ordered backlog. The supervisor applies one behavior-preserving change at a time, builds with `dotnet build -warnaserror`, and compares group test results against the baseline.
 
-| Phase | Include in the review file |
+## Phase 1 · Structure and idiom
+
+The three agent experts use the recorded C# idiom, ownership, and code style assignments from the [cs-anything review](https://github.com/katasec/mission-control-language/blob/main/docs/playbooks/runs/dotnet-deslop/cs-anything-src/2026-11-28-145026/phase-1-backlog.md). Each reviewer inspects the repository independently. The final expert merges, splits, and sequences their findings using the playbook's D2–D4 instructions.
+
+The mission requests the `opus55` profile on every step. The current hosted service admits only `default` and `anthropic`, so this replay is blocked pending profile and client terminal support.
+
+The original C# reviewer called Claude Code's Skill tool. Forge supplies the installed skill as a reference after the assignment. Forge also schedules tool-enabled branches one at a time within the parallel block. Account for both differences when comparing runs.
+
+The replay requires Claude Opus 5.5 (`claude-opus-5-5`), the installed `csharp-expert` skill, and client access to enumerate files, read numbered lines, and search source and tests for callers. Use a Forge CLI with required-skill support. Give reviewers the target repository and the mission-control hub containing the personas, their README, and the code style guide. For the historical comparison, use cs-anything at `223761aa23bb43f6a9c5a853f187caa869ca66b8` and the hub documents from `e5d69d20`.
+
+| Input | Value for the recorded run |
 |---|---|
-| 1. Structure and idiom | Complete scoped source files, their component README, and relevant callers. |
-| 2. Redundancy and complexity | The updated source, findings from the `find-duplicate-methods` skill, and the coverage and CRAP report. |
-| 3. Tests | The updated tests, source they cover, coverage or test-gap evidence, and any test work deferred from Phases 1 or 2. |
+| Positional request | Repo, commit, scope, and phase for the backlog |
+| `repo`, `hub` | Absolute paths to the pinned source and the hub |
+| `scope`, `branch` | `src/CsAnything`, `adeen/dotnet-deslop-1` |
+| `inventory` | about 30 .cs files plus Resources/ |
+| `callers` | tests/CsAnything.Tests |
+| `context` | net10.0 console CLI, System.CommandLine 2.0, published with NativeAOT (IsAotCompatible), warnings as errors with AnalysisLevel latest-recommended, Microsoft.Extensions.Logging console logging. Internal code, InternalsVisibleTo tests. |
+| `csharp_expert` | Forge resolves this input from the installed skill before the run. |
 
-Include relative paths and line numbers with the source. Supply the repository, commit,
-and scope in the run request. Forge sends the evidence and the installed skill text to the
-hosted mission. Phase 1 uses the three playbook lenses independently and checks the
-required local skill before opening a conversation.
+## Later phases
 
-```powershell
-cd ~/forge-projects/dotnet-deslop
-forge run ~/progs/forge-mcl/missions/dotnet-deslop/mission.mcl "Repo: cs-anything. Commit: 223761a. Scope: src/CsAnything." --input "evidence=@./cs-anything-223761a-evidence.md"
-```
+Run `~/progs/forge-mcl/missions/dotnet-deslop/later-phases/mission.mcl` inside the Forge project. Supply the repository, commit, and scope in the request and pass the updated review file with `--input "evidence=@./review.md"`. Include relative paths and line numbers.
 
-Run Phase 1 using a Forge CLI build that supports the package's required skills. Its
-required skill is `csharp-expert`. The Phase 1 entry is set up for the C# library
-replay. The manual playbook also invokes `dotnet-webapi` for applicable Web API scopes.
-
-For Phases 2 and 3, use `~/progs/forge-mcl/missions/dotnet-deslop/later-phases/mission.mcl`
-with `--input phase=2` or `--input phase=3` and the corresponding evidence from the table.
-
-Run discovery once per phase. Use the backlog locally to address one issue at a time, building with `dotnet build -warnaserror` before each commit and comparing group test results against the baseline. Verify the existing backlog before moving on to the next phase with fresh evidence. The mission reads the supplied evidence and produces the backlog. The local supervisor runs the skills, build, tests, and Git commands.
+| Phase | Evidence |
+|---|---|
+| `--input phase=2` · Redundancy and complexity | Updated source, findings from `find-duplicate-methods`, coverage and CRAP report |
+| `--input phase=3` · Tests | Updated tests and source, coverage or test-gap evidence, and deferred test work |
