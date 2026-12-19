@@ -92,6 +92,13 @@ flowchart LR
   `--input` cannot name it. With any `--input`, the turn is submitted as named inputs through the
   Client (`UploadInputAsync`, then `RunTurnAsync` with `MissionNamedInputs`). Every value is checked
   before any network call.
+- **Required skills:** A checked-out mission can include `forge.skills.json` in
+  `[package].assets`. Each requirement names an installed skill and its named text input,
+  for example `[{"name":"csharp-expert","input":"csharp_expert"}]`.
+  The CLI reads the installed `SKILL.md` from the user's agent skill directories and
+  refuses a missing skill before creating a hosted conversation. This uses the existing
+  named-input transport. A registry mission that declares local skills must be checked
+  out and invoked through its local mission file.
 - **Hands:** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
   tool-free reviewer on the configured ForgeAPI to compare each claimed Hands request with the
   original user prompt. A relevant verdict lets the request proceed to Bob, where Core's

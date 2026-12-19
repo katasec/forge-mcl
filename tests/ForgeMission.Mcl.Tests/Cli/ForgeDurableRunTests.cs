@@ -247,6 +247,47 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Empty(host.Requests);
     }
 
+    [Fact]
+    public async Task Missing_skill_is_named_before_hosted_admission()
+    {
+        await using var harness = ForgeCliHarness.Start();
+        var stub = await harness.StartStubAsync(_ => new StubResponse(500, "controlled stop"));
+        harness.SignIn("https://example.invalid");
+        harness.WriteConfig($$"""{"api": {"endpoint":"{{stub.Address}}" } }""");
+        var args = harness.WriteLocalRun();
+        var skill = "test-skill-" + Guid.NewGuid().ToString("N");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
+            $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
+
+        var result = await harness.RunAsync(args);
+
+        Assert.Equal((1, ""), (result.ExitCode, result.StandardOutput));
+        Assert.Contains($"Required skill '{skill}' is not installed.", result.StandardError);
+        Assert.Empty(stub.Requests);
+        Assert.Empty(harness.Proxy.Attempts);
+    }
+
+    [Fact]
+    public async Task A_caller_cannot_override_a_required_skill_input()
+    {
+        await using var harness = ForgeCliHarness.Start();
+        harness.SignIn("https://example.invalid");
+        var args = harness.WriteLocalRun();
+        var skill = "test-skill-" + Guid.NewGuid().ToString("N");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
+            $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
+
+        var result = await harness.RunAsync([.. args, "--input", "skill_text=override"]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"required skill '{skill}' owns input 'skill_text'", result.StandardError);
+        Assert.Empty(harness.Proxy.Attempts);
+    }
+
     private async Task<string> WriteProjectAsync(string mission)
     {
         Directory.CreateDirectory(Path.Combine(_home, "experts", "Researcher"));

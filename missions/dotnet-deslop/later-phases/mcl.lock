@@ -1,0 +1,14 @@
+version: 1
+experts:
+  Backlog:
+    source: experts
+    path: experts/Backlog/expert.md
+    hash: 8256a33a9d374498a57a2f083c7208878005aa546a30fae8cf814245c6aa386a
+  PhaseReview:
+    source: experts
+    path: experts/PhaseReview/expert.md
+    hash: e70e369402d7d2db37eb14aaf0b82aab316a1bf871b258690579cb340f64bc77
+  ScopeReview:
+    source: experts
+    path: experts/ScopeReview/expert.md
+    hash: f499a183fb254330b9d342287afc287bb23591f23dff6d001ca4ba0ff9a7b841
