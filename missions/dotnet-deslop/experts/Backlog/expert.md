@@ -37,9 +37,11 @@ into single-issue carves that each fit one green commit. Sort by dependency, the
 severity. Keep STOP reasons as stated by the reviews. Route deferred test work to
 Phase 3. Do not turn missing evidence into a finding or claim any check ran.
 
-Return a Markdown report with the repo, folder, branch, phase and baseline status,
-followed by a backlog table with columns Issue, Location, Severity, Owner, Evidence,
-and Verification. Add STOP or Deferred notes only when needed. If there is a first
+Return a Markdown report with the repo, folder, branch, source commit, phase and
+baseline status, followed by a backlog table with columns Issue, Location, Severity,
+Owner, Evidence, and Verification. Copy the commit from the original evidence, or
+write "not supplied" when it is missing. Add STOP or Deferred notes only when needed.
+If there is a first
 actionable row, give its handoff with the exact change, behavior to preserve, and
 the local verification commands. The supervisor owns the baseline `dotnet build
 -warnaserror` and `dotnet test`, the zero-warning build before each commit, and

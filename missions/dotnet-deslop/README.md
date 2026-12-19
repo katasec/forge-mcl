@@ -8,13 +8,25 @@ Run the discovery step from the [Stage 1 .NET playbook](https://github.com/katas
 | 2. Redundancy and complexity | The updated source, findings from the `find-duplicate-methods` skill, and the coverage and CRAP report. |
 | 3. Tests | The updated tests, source they cover, coverage or test-gap evidence, and any test work deferred from Phases 1 or 2. |
 
-Include relative paths and line numbers with the source. Add the baseline build and test results if available. Forge sends the review file you supply to the hosted mission. The example uses a project with no Hands roots.
+Include the source commit, relative paths, and line numbers with the source. Add the baseline build and test results if available. Forge sends the review file you supply to the hosted mission.
+
+Run the checked-out mission from the Forge project folder:
 
 ```powershell
-cd ~/forge-projects
-forge run ghcr.io/katasec/forge-mission-dotnet-deslop:0.1.0 "Repo: my-repo. Scope: src/MyComponent. Branch: adeen/deslop." --project ./dotnet-deslop/forge.project.json --input phase=1 --input "evidence=@/path/to/review.md" --verbose
+cd ~/forge-projects/dotnet-deslop
+forge run ~/progs/forge-mcl/missions/dotnet-deslop/mission.mcl "Repo: forge-mcl. Scope: src/ForgeMission.Cli/Commands/RunInputs.cs. Branch: main." --input phase=1 --input "evidence=@./forge-mcl-review.md"
 ```
 
-To run from this checkout, use this directory's `mission.mcl` in place of the OCI reference.
+For a saved comparison, create a directory before running the command:
+
+```powershell
+$run = New-Item -ItemType Directory -Path "findings/dotnet-deslop/forge-mcl/$(Get-Date -Format 'yyyy-MM-dd-HHmmss-fff')" -ErrorAction Stop
+```
+
+Append `> "$($run.FullName)/phase-1-mission.md" 2> "$($run.FullName)/phase-1-forge.log"` to the run command.
+The report contains the final Markdown answer. The log contains the Forge conversation ID.
+Save the corresponding manual pass as `phase-1-manual.md` in the same folder.
+
+The published mission is available at `ghcr.io/katasec/forge-mission-dotnet-deslop:0.1.0`.
 
 Run discovery once per phase. Use the backlog locally to address one issue at a time, building with `dotnet build -warnaserror` before each commit and comparing group test results against the baseline. Verify the existing backlog before moving on to the next phase with fresh evidence. The mission reads supplied evidence and drafts the handoff. The local supervisor runs the skills, build, tests, and Git commands.
