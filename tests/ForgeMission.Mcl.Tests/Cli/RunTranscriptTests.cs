@@ -76,6 +76,19 @@ public sealed class RunTranscriptTests
             "read_file a.txt → interrupted\n", printed);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Unexpected tool reason\n\u001b[2J")]
+    [InlineData("The Hands reviewer could not complete the review.\nExtra content")]
+    public void A_policy_denial_does_not_print_unrecognized_reasons_or_tool_content(string? reason)
+    {
+        var printed = Render(
+            Event(ConversationEventKind.MissionHandsRequested, request: Tool("Read", "{}")),
+            Event(ConversationEventKind.MissionHandsResult, text: "Tool output", reason: reason, outcome: MissionToolOutcome.DeniedByPolicy));
+
+        Assert.Equal("Read → denied by policy\n", printed);
+    }
+
     [Fact]
     public void Only_a_run_that_ended_without_completing_prints_its_status()
     {

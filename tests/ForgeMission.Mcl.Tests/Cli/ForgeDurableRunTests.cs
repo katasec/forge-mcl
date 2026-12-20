@@ -16,7 +16,8 @@ namespace ForgeMission.Tests.Cli;
 public sealed class ForgeDurableRunTests : IDisposable
 {
     private const string Source = "mission Review(task) = {\n  Researcher\n}\n";
-    private const string Expert = "---\nname: Researcher\nkind: llm\ninput: task\noutput: answer\n---\n{{task}}";
+    private const string ExpertAssignment = "Inspect the selected source for {{task}}.";
+    private const string Expert = "---\nname: Researcher\nkind: llm\nrole: agent\ninput: task\noutput: answer\n---\n" + ExpertAssignment;
     private static readonly Assembly Forge = Assembly.LoadFrom(ForgeCliHarness.ForgeDllPath);
     private static readonly MethodInfo RunTurn = Forge.GetType("ForgeMission.Cli.Commands.ForgeDurableRun", throwOnError: true)!
         .GetMethod("RunTurnAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -47,20 +48,25 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Null(host.Launch.Package!.Selection);
     }
 
-    [Fact]
-    public async Task The_hosted_reviewer_runs_tool_free_in_the_existing_project_and_returns_its_verdict()
+    [Theory]
+    [InlineData("irrelevant", "The Hands request was judged irrelevant to the user prompt.")]
+    [InlineData("uncertain", "The Hands reviewer did not establish relevance to the user prompt.")]
+    [InlineData(null, "The Hands reviewer could not complete the review.")]
+    public async Task The_hosted_reviewer_is_tool_free_and_reports_the_safe_denial_reason(string? reviewAnswer, string expectedReason)
     {
-        var projectFile = await WriteProjectAsync("Review@1");
+        const string unrelatedInput = "private input for the primary mission";
+        var projectFile = await WriteProjectAsync("Review@1", ["source", "."]);
+        await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), Source.Replace("Review(task)", "Review(task, style)", StringComparison.Ordinal));
         await File.AppendAllTextAsync(Path.Combine(_home, "forge.toml"), """
             [providers.default]
             provider = "anthropic"
             model = "claude-opus-5-5"
             """);
         var declaration = await File.ReadAllBytesAsync(projectFile);
-        using var host = new RunHost(_projectId, reviewHands: true);
+        using var host = new RunHost(_projectId, reviewHands: true, reviewAnswer: reviewAnswer);
         using var console = new ConsoleCapture();
 
-        var exit = await InvokeRunTurnAsync(host, projectFile);
+        var exit = await InvokeRunTurnAsync(host, projectFile, verbose: true, inputs: [$"style={unrelatedInput}"]);
 
         Assert.Equal((0, "done\n"), (exit, console.Out));
         Assert.Collection(host.Created,
@@ -77,13 +83,22 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
         var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
         using var reviewInput = JsonDocument.Parse(reviewed.Text!);
-        Assert.Equal("write a file", reviewInput.RootElement.GetProperty("originalPrompt").GetString());
-        Assert.Equal("Read", reviewInput.RootElement.GetProperty("toolName").GetString());
-        Assert.Equal("secret.md", reviewInput.RootElement.GetProperty("arguments").GetProperty("file_path").GetString());
+        var payload = reviewInput.RootElement;
+        Assert.Equal(5, payload.EnumerateObject().Count());
+        Assert.Equal("write a file", payload.GetProperty("originalPrompt").GetString());
+        Assert.Equal("Read", payload.GetProperty("toolName").GetString());
+        Assert.Equal("""{"file_path":"secret.md"}""", payload.GetProperty("arguments").GetRawText());
+        Assert.Equal(ExpertAssignment, payload.GetProperty("expertAssignment").GetString());
+        Assert.Equal(["source", "."], payload.GetProperty("workspaceFolders").EnumerateArray().Select(folder => folder.GetString()));
+        Assert.DoesNotContain(unrelatedInput, reviewed.Text);
+        Assert.DoesNotContain(_home, reviewed.Text);
         var result = Assert.IsType<SubmitMissionToolResultRequest>(host.HandsResult);
         Assert.Single(host.Requests, route => route == "/api/SubmitMissionHandsResult");
         Assert.Equal(MissionToolOutcome.DeniedByPolicy, result.Outcome);
-        Assert.Equal("The Hands request was judged irrelevant to the user prompt.", result.Reason);
+        Assert.Equal(expectedReason, result.Reason);
+        Assert.Contains($"Read observed.md → denied by policy ({expectedReason})", console.Error);
+        Assert.DoesNotContain(ExpertAssignment, console.Error);
+        Assert.DoesNotContain("Private reviewer failure details", console.Error);
     }
 
     [Fact]
@@ -302,23 +317,26 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Empty(harness.Proxy.Attempts);
     }
 
-    private async Task<string> WriteProjectAsync(string mission)
+    private async Task<string> WriteProjectAsync(string mission, string[]? folders = null)
     {
+        folders ??= ["."];
+        foreach (var folder in folders)
+            Directory.CreateDirectory(Path.Combine(_home, folder));
         Directory.CreateDirectory(Path.Combine(_home, "experts", "Researcher"));
         await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), Source);
         await File.WriteAllTextAsync(Path.Combine(_home, "experts", "Researcher", "expert.md"), Expert);
         await File.WriteAllTextAsync(Path.Combine(_home, "forge.toml"), "[experts]\nResearcher = \"https://invalid.example/Researcher\"\n");
         var projectFile = Path.Combine(_home, "forge.project.json");
         await File.WriteAllTextAsync(projectFile,
-            "{\"projectId\":\"" + _projectId + "\",\"missions\":[\"" + mission + "\"],\"folders\":[\".\"]}");
+            "{\"projectId\":\"" + _projectId + "\",\"missions\":[\"" + mission + "\"],\"folders\":" + JsonSerializer.Serialize(folders) + "}");
         return projectFile;
     }
 
     // The primary run's stream holds its reply until the client handles the Hands request.
-    // When enabled, the reviewer has its own conversation and replies "irrelevant".
+    // When enabled, the reviewer has its own conversation and a controlled answer.
     private sealed class RunHost(Guid projectId,
         IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)>? turnEvents = null,
-        bool reviewHands = false)
+        bool reviewHands = false, string? reviewAnswer = "irrelevant")
         : HttpMessageHandler, IHttpClientFactory
     {
         private readonly IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)> _turnEvents =
@@ -416,6 +434,8 @@ public sealed class ForgeDurableRunTests : IDisposable
             else
             {
                 ReviewSubmitted = submitted;
+                if (reviewAnswer is null)
+                    return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("Private reviewer failure details") };
             }
             return Json(new SubmitMissionTurnResponse(run.Id, Guid.NewGuid(), run.AttemptId, 2, ConversationRunStatus.Running));
         }
@@ -457,11 +477,16 @@ public sealed class ForgeDurableRunTests : IDisposable
                 var primary = run.Id == ConversationId;
                 if (primary)
                 {
-                    await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsRequested, null, null, null, run.Tool);
+                    using var observedArguments = JsonDocument.Parse("""{"file_path":"observed.md"}""");
+                    var observed = run.Tool is { } tool ? tool with { Arguments = observedArguments.RootElement } : null;
+                    await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsRequested, null, null, null, observed);
                     // The timeout lets the test fail on its assertions if the client does not handle the request.
                     await Task.WhenAny(_handsHandled.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+                    if (HandsResult is { } result)
+                        await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsResult, result.Content,
+                            result.Reason, null, outcome: result.Outcome);
                 }
-                var events = primary ? _turnEvents : [(ConversationEventKind.ParticipantMessage, "irrelevant", null)];
+                var events = primary ? _turnEvents : [(ConversationEventKind.ParticipantMessage, reviewAnswer, null)];
                 foreach (var (kind, text, reason) in events)
                     await WriteEventAsync(pipe.Writer, run, sequence++, kind, text, reason, null);
                 await WriteEventAsync(pipe.Writer, run, sequence, ConversationEventKind.RunStatus, null, null, ConversationRunStatus.Completed);
@@ -471,10 +496,11 @@ public sealed class ForgeDurableRunTests : IDisposable
         }
 
         private static async Task WriteEventAsync(PipeWriter writer, StartedRun run, long sequence, ConversationEventKind kind,
-            string? text, string? reason, ConversationRunStatus? status, MissionToolRequest? tool = null)
+            string? text, string? reason, ConversationRunStatus? status, MissionToolRequest? tool = null, MissionToolOutcome? outcome = null)
         {
             var item = new ConversationEvent(tool?.ToolRequestId ?? Guid.NewGuid(), 1, run.Id, run.AttemptId, sequence, kind,
-                ConversationParticipant.User, null, text, reason, null, status, DateTimeOffset.UtcNow, MissionHandsRequest: tool);
+                ConversationParticipant.User, null, text, reason, null, status, DateTimeOffset.UtcNow,
+                MissionHandsRequest: tool, MissionHandsOutcome: outcome);
             var json = JsonSerializer.Serialize(item, ConversationContractsJsonContext.Default.ConversationEvent);
             await writer.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"));
         }

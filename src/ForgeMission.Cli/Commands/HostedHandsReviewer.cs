@@ -17,13 +17,13 @@ internal sealed class HostedHandsReviewer
 
     internal void Bind(ProjectConversation conversation) => _originatingConversation = conversation;
 
-    internal async Task<HandsReviewVerdict> ReviewAsync(string originalPrompt, string toolName, JsonElement arguments, CancellationToken ct)
+    internal async Task<HandsReviewVerdict> ReviewAsync(HandsReviewRequest request, CancellationToken ct)
     {
         if (_originatingConversation is not { } origin) return HandsReviewVerdict.Uncertain;
 
         using var review = CancellationTokenSource.CreateLinkedTokenSource(ct);
         review.CancelAfter(ReviewDeadline);
-        var answer = await RunReviewAsync(origin, BuildInput(originalPrompt, toolName, arguments), review.Token);
+        var answer = await RunReviewAsync(origin, BuildInput(request), review.Token);
         review.Token.ThrowIfCancellationRequested();
         return answer?.Trim() switch
         {
@@ -42,16 +42,21 @@ internal sealed class HostedHandsReviewer
         return turn.FinalAnswer;
     }
 
-    private static string BuildInput(string originalPrompt, string toolName, JsonElement arguments)
+    private static string BuildInput(HandsReviewRequest request)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            writer.WriteString("originalPrompt", originalPrompt);
-            writer.WriteString("toolName", toolName);
+            writer.WriteString("originalPrompt", request.OriginalPrompt);
+            writer.WriteString("toolName", request.ToolName);
             writer.WritePropertyName("arguments");
-            arguments.WriteTo(writer);
+            request.Arguments.WriteTo(writer);
+            writer.WriteString("expertAssignment", request.ExpertAssignment);
+            writer.WriteStartArray("workspaceFolders");
+            foreach (var folder in request.WorkspaceFolders)
+                writer.WriteStringValue(folder);
+            writer.WriteEndArray();
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
