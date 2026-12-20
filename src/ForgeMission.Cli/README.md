@@ -105,7 +105,10 @@ flowchart LR
   out and invoked through its local mission file.
 - **Hands.** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
   tool-free reviewer on the hosted default model to compare each claimed request with the original
-  user prompt. A relevant verdict lets the request proceed to Bob. Core's
+  user prompt. It includes the requesting agent's unrendered pinned assignment and the attachment's
+  declared relative folders as untrusted context. The user prompt establishes authority. A relevant
+  verdict lets the request proceed to Bob. With `--verbose`, the CLI shows fixed reasons for review
+  denials. Core's
   [`WorkspaceGuard`](../ForgeMission.Core/Tools/WorkspaceGuard.cs) confines Read, Write, and Edit to
   the project's declared folders. Bash starts in the first declared folder and runs under the
   local user's shell permissions and environment. Empty projects get `NoHands`. Hands reports print

@@ -66,13 +66,22 @@ internal static class RunTranscript
         {
             MissionToolOutcome.Succeeded => "succeeded",
             MissionToolOutcome.DeniedOutOfProfile => "denied: outside the allowed tools",
-            MissionToolOutcome.DeniedByPolicy => "denied by policy",
+            MissionToolOutcome.DeniedByPolicy => HandsPolicyDenial(item.Reason),
             MissionToolOutcome.DeniedByOperator => "denied",
             MissionToolOutcome.Cancelled => "cancelled",
             MissionToolOutcome.Interrupted => "interrupted",
             MissionToolOutcome.Failed => "failed",
             _ => "finished",
         },
+    };
+
+    // These fixed reasons come from review. Other policy outcomes may carry tool output.
+    private static string HandsPolicyDenial(string? reason) => reason switch
+    {
+        "The Hands request was judged irrelevant to the user prompt." or
+        "The Hands reviewer did not establish relevance to the user prompt." or
+        "The Hands reviewer could not complete the review." => $"denied by policy ({reason})",
+        _ => "denied by policy",
     };
 
     private static string? FilePath(JsonElement arguments) =>
