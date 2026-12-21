@@ -5,7 +5,7 @@
   <ItemGroup>
     <PackageVersion Include="Antlr4.Runtime.Standard" Version="4.13.1" />
     <PackageVersion Include="Katasec.AITools" Version="0.2.0" />
-    <PackageVersion Include="Katasec.Anthropic.Models" Version="0.2.0" />
+    <PackageVersion Include="Katasec.Anthropic.Models" Version="0.2.1" />
     <PackageVersion Include="Katasec.AnthropicServer" Version="0.2.0" />
     <PackageVersion Include="Katasec.Forge.Client" Version="0.26.0" />
     <PackageVersion Include="Katasec.Forge.Client.Contracts" Version="0.8.0" />

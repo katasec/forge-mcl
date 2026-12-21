@@ -310,7 +310,7 @@ public sealed class ChatClientsTests
     // Phase 53.8: the Anthropic SDK sends a 250-token limit unless one is set, which cut streamed and
     // tool-mode replies short. Read off the wire: both calls ask for the 4096-token default.
     [Fact]
-    public async Task Anthropic_StreamingCall_SendsTheDefaultMaxTokens()
+    public async Task Anthropic_ToolFreeStream_SendsDefaultMaxTokensWithoutCaching()
     {
         var body = await CaptureAnthropicRequestAsync(async client =>
         {
@@ -320,10 +320,11 @@ public sealed class ChatClientsTests
         });
 
         Assert.Equal(4096, body.GetProperty("max_tokens").GetInt32());
+        Assert.False(body.TryGetProperty("cache_control", out _));
     }
 
     [Fact]
-    public async Task Anthropic_ToolModeCall_SendsTheDefaultMaxTokens()
+    public async Task Anthropic_ToolModeCall_SendsDefaultMaxTokensAndAutomaticCaching()
     {
         var options = new ChatOptions { Tools = [AIFunctionFactory.Create((string path) => "", "Read", "Reads a file")] };
 
@@ -331,6 +332,7 @@ public sealed class ChatClientsTests
             client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options));
 
         Assert.Equal(4096, body.GetProperty("max_tokens").GetInt32());
+        Assert.Equal("ephemeral", body.GetProperty("cache_control").GetProperty("type").GetString());
     }
 
     // Phase 61: AllowMultipleToolCalls = false reaches the wire; a one-call request carries
@@ -466,6 +468,8 @@ public sealed class ChatClientsTests
         Assert.Equal("hello", text.ToString());
         Assert.Equal(25, accumulator.InputTokens);
         Assert.Equal(7, accumulator.OutputTokens);
+        Assert.Equal(0, accumulator.CacheCreationInputTokens);
+        Assert.Equal(0, accumulator.CacheReadInputTokens);
         Assert.Equal(ChatFinishReason.Stop, finishReason);
     }
 
@@ -506,12 +510,20 @@ public sealed class ChatClientsTests
     [Fact]
     public async Task Anthropic_ToolCall_RoundTrip()
     {
-        const string reply = """{"id":"msg_1","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"Reading."},{"type":"tool_use","id":"call_1","name":"Read","input":{"path":"a.txt"}}],"stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":4}}""";
+        const string reply = """{"id":"msg_1","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"Reading."},{"type":"tool_use","id":"call_1","name":"Read","input":{"path":"a.txt"}}],"stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":4,"cache_creation_input_tokens":5,"cache_read_input_tokens":10}}""";
         var options = new ChatOptions { Tools = [ReadTool()] };
+        var accumulator = new UsageAccumulator();
         ChatResponse? response = null;
         await ServeAnthropicAsync(200, "application/json", reply, async client =>
-            response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options));
+        {
+            using var tracked = new UsageTrackingChatClient(client, accumulator);
+            response = await tracked.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options);
+        });
 
+        Assert.Equal(3, accumulator.InputTokens);
+        Assert.Equal(4, accumulator.OutputTokens);
+        Assert.Equal(5, accumulator.CacheCreationInputTokens);
+        Assert.Equal(10, accumulator.CacheReadInputTokens);
         var call = Assert.Single(response!.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>());
         Assert.Equal("a.txt", ((JsonElement)call.Arguments!["path"]!).GetString());
 
@@ -524,6 +536,7 @@ public sealed class ChatClientsTests
         ];
         var body = await CaptureAnthropicRequestAsync(client => client.GetResponseAsync(history, options));
 
+        Assert.Equal("ephemeral", body.GetProperty("cache_control").GetProperty("type").GetString());
         var messages = body.GetProperty("messages").EnumerateArray().ToList();
         Assert.Equal(["user", "assistant", "user"], messages.Select(message => message.GetProperty("role").GetString()));
         var toolUse = Assert.Single(messages[1].GetProperty("content").EnumerateArray(), block => block.GetProperty("type").GetString() == "tool_use");
@@ -554,6 +567,8 @@ public sealed class ChatClientsTests
         Assert.Equal("a.txt", ((JsonElement)call.Arguments!["path"]!).GetString());
         Assert.Equal(30, accumulator.InputTokens);
         Assert.Equal(12, accumulator.OutputTokens);
+        Assert.Equal(5, accumulator.CacheCreationInputTokens);
+        Assert.Equal(10, accumulator.CacheReadInputTokens);
         Assert.DoesNotContain(updates, update => update.Text.Contains("secret") || update.Text.Contains("sig"));
         Assert.Equal(ChatFinishReason.ToolCalls, Assert.Single(updates, update => update.FinishReason is not null).FinishReason);
     }
