@@ -3,15 +3,15 @@ experts:
   CodeStyleReview:
     source: experts
     path: experts/CodeStyleReview/expert.md
-    hash: 2c9d9576b4176db360b02909f29f251fc5833bafb9373086d8d92398b7141641
+    hash: b6e06da7997bad9768fbe108188afd00d4c6f4046bbb8e672f23e8e05428efd4
   CSharpIdiom:
     source: experts
     path: experts/CSharpIdiom/expert.md
-    hash: d37b93b85160b2bef669d458206c8565aa2f498db367009dcc842ed5802d63cd
+    hash: defa3b05b65b0a5ce657f9e34c44c82a050778e40f9a8f319c3d856659bfab6e
   OwnershipReview:
     source: experts
     path: experts/OwnershipReview/expert.md
-    hash: 82a533a187b18564cbe7f340b1140a629f3440ee48ddaec393bd953ab0a9f48a
+    hash: be8dad3905da9e31ff9d7eac6417c622e3eef6a10941297369b9b3ba6c636a40
   StructureBacklog:
     source: experts
     path: experts/StructureBacklog/expert.md

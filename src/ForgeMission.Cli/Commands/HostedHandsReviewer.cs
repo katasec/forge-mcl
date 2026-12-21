@@ -4,6 +4,7 @@ using System.Text.Json;
 using ForgeMission.Application;
 using ForgeMission.Cli.Services;
 using ForgeMission.Conversations.Contracts;
+using ForgeMission.Core.Manifest;
 using ForgeMission.Core.Runtime;
 
 namespace ForgeMission.Cli.Commands;
@@ -70,7 +71,11 @@ internal sealed class HostedHandsReviewer
         var markdown = reader.ReadToEnd();
         var hash = "sha256:" + ConversationBodies.Sha256Hex(Encoding.UTF8.GetBytes(markdown));
         var expert = new DurableResolvedExpertInput("ReviewHandsRequest", "experts", "experts/ReviewHandsRequest/expert.md", hash, markdown);
-        if (!DurableMissionPackageValidator.TryCreate(Mission, [expert], [], out var package, out var reason))
+        var providers = new Dictionary<string, ProviderProfile>(StringComparer.Ordinal)
+        {
+            [DurableMissionPackageValidator.DefaultProviderProfile] = new() { Provider = "openai", Model = "gpt-6-luna" },
+        };
+        if (!DurableMissionPackageValidator.TryCreate(Mission, [expert], [], providers, out var package, out var reason))
             throw new InvalidOperationException(reason ?? "The Hands review package is invalid.");
         return package!;
     }
