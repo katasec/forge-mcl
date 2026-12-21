@@ -440,7 +440,7 @@ public sealed class AgentToolPipelineTests
 
         Assert.Equal(MissionStatus.Pass, done.Status);
         Assert.Equal(["a=repo-a", "b=repo-b"], client.Calls[^1].SelectMany(m => m.Contents)
-            .OfType<FunctionResultContent>().Select(r => $"{r.CallId}={r.Result}"));
+            .OfType<FunctionResultContent>().Select(r => $"{r.CallId}={Assert.IsType<string>(r.Result)}"));
     }
 
     [Fact]

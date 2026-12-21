@@ -18,24 +18,7 @@ public sealed class ChatClientsTests
     public async Task OpenAi_SerializedToolPauses_PreserveCompleteResponses()
     {
         var replies = new[] { ResponsesToolReply("one"), ResponsesToolReply("two"), ResponsesReply("completed", [ResponseText("done")]) };
-        var requests = await ServeOpenAiAsync(replies.Select(body => (200, "application/json", body)).ToArray(), async client =>
-        {
-            var ast = MclParser.Parse("mission Root = { Respond }");
-            var experts = new Dictionary<string, ExpertDefinition>
-            { ["Respond"] = new("Respond", "any", "text", "Read.", Role: "agent") };
-            var runner = new PipelineRunner(new DirectExpertRunner(client));
-            var result = await runner.RunAsync(ast, experts, new PipelineRunOptions("Root", RootTools: [ReadTool()]));
-            foreach (var id in new[] { "one", "two" })
-            {
-                var pause = Assert.IsType<PipelineToolPause>(result.Pause);
-                Assert.Equal(id, pause.ToolCall.CallId);
-                var restored = new PipelineContinuation(pause.Continuation.FormatVersion, pause.Continuation.Payload);
-                result = await runner.ResumeAsync(ast, experts, new PipelineResumeRequest(restored,
-                    new PipelineToolResult(id, PipelineToolResultStatus.Succeeded, $"result-{id}")), new PipelineRunOptions("ignored"));
-            }
-            Assert.Null(result.Pause);
-            Assert.Equal("done", result.Text);
-        });
+        var requests = await RunToolPausesAsync("openai", replies, "result-one");
         Assert.Equal(3, requests.Count); // All exchanges completed before checking the replay regression.
         foreach (var request in requests) AssertResponsesOptions(request);
         var input = requests[^1].GetProperty("input").EnumerateArray().ToList();
@@ -47,8 +30,7 @@ public sealed class ChatClientsTests
             .Select(item => item.GetProperty("content")[0].GetProperty("text").GetString()));
         Assert.Equal(new[] { "one", "two" }, input.Where(item => item.GetProperty("type").GetString() == "function_call")
             .Select(item => item.GetProperty("call_id").GetString()));
-        // The older result is rehydrated as JsonElement and JSON-encoded by the SDK; the newest is a raw string.
-        Assert.Equal(new[] { "\"result-one\"", "result-two" }, input.Where(item => item.GetProperty("type").GetString() == "function_call_output")
+        Assert.Equal(new[] { "result-one", "result-two" }, input.Where(item => item.GetProperty("type").GetString() == "function_call_output")
             .Select(item => item.GetProperty("output").GetString()));
         Assert.Equal(new[] { "one", "two" }, input.Where(item => item.GetProperty("type").GetString() == "function_call_output")
             .Select(item => item.GetProperty("call_id").GetString()));
@@ -546,6 +528,25 @@ public sealed class ChatClientsTests
         Assert.IsAssignableFrom<HttpRequestException>(error.InnerException);
     }
 
+    [Fact]
+    public async Task Anthropic_SerializedToolPauses_PreserveRequestPrefix()
+    {
+        const string first = "line one\n\"line two\"\\path";
+        static string ReadReply(string id) =>
+            $$"""{"id":"msg_{{id}}","type":"message","role":"assistant","model":"test-model","content":[{"type":"tool_use","id":"{{id}}","name":"Read","input":{"path":"{{id}}.txt"} }],"stop_reason":"tool_use"}""";
+        const string done = """{"id":"msg_done","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}""";
+        var requests = await RunToolPausesAsync("anthropic", [ReadReply("one"), ReadReply("two"), done], first);
+
+        foreach (var key in new[] { "system", "tools" })
+            Assert.Equal(requests[1].GetProperty(key).GetRawText(), requests[2].GetProperty(key).GetRawText());
+        var prior = requests[1].GetProperty("messages");
+        var replay = requests[2].GetProperty("messages");
+        Assert.Equal(first, prior[2].GetProperty("content")[0].GetProperty("content").GetString());
+        Assert.Equal(prior.GetArrayLength() + 2, replay.GetArrayLength());
+        for (var i = 0; i < prior.GetArrayLength(); i++)
+            Assert.Equal(prior[i].GetRawText(), replay[i].GetRawText());
+    }
+
     // Phase 77: a complete tool_use reply becomes a FunctionCallContent, and sending that history back
     // writes one tool_use block and merges consecutive tool results into one user message.
     [Fact]
@@ -670,17 +671,41 @@ public sealed class ChatClientsTests
 
     private static string ResponsesEvent(string name, object body) => $"event: {name}\ndata: {JsonSerializer.Serialize(body)}\n\n";
 
-    private static async Task<List<JsonElement>> ServeOpenAiAsync(
-        (int Status, string ContentType, string Body)[] replies, Func<IChatClient, Task> call)
+    private static Task<List<JsonElement>> RunToolPausesAsync(string provider, string[] replies, string firstResult) =>
+        ServeProviderAsync(provider, replies.Select(body => (200, "application/json", body)).ToArray(), async client =>
+        {
+            var ast = MclParser.Parse("mission Root = { Respond }");
+            var experts = new Dictionary<string, ExpertDefinition>
+            { ["Respond"] = new("Respond", "any", "text", "Read.", Role: "agent") };
+            var runner = new PipelineRunner(new DirectExpertRunner(client));
+            var result = await runner.RunAsync(ast, experts, new PipelineRunOptions("Root", RootTools: [ReadTool()]));
+            foreach (var id in new[] { "one", "two" })
+            {
+                var pause = Assert.IsType<PipelineToolPause>(result.Pause);
+                Assert.Equal(id, pause.ToolCall.CallId);
+                var restored = new PipelineContinuation(pause.Continuation.FormatVersion, pause.Continuation.Payload);
+                result = await runner.ResumeAsync(ast, experts, new PipelineResumeRequest(restored,
+                    new PipelineToolResult(id, PipelineToolResultStatus.Succeeded, id == "one" ? firstResult : "result-two")), new PipelineRunOptions("ignored"));
+            }
+            Assert.Null(result.Pause);
+            Assert.Equal("done", result.Text);
+        });
+
+    private static Task<List<JsonElement>> ServeOpenAiAsync(
+        (int Status, string ContentType, string Body)[] replies, Func<IChatClient, Task> call) =>
+        ServeProviderAsync("openai", replies, call);
+
+    private static async Task<List<JsonElement>> ServeProviderAsync(
+        string provider, (int Status, string ContentType, string Body)[] replies, Func<IChatClient, Task> call)
     {
         var port = FreePort();
         using var listener = new HttpListener();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
-        var served = ServeResponsesAsync(listener, replies, deadline.Token);
+        var served = ServeResponsesAsync(listener, provider == "anthropic" ? "/messages" : "/responses", replies, deadline.Token);
         using var client = ForgeChatClients.BuildChatClient(new ProviderProfile
-        { Provider = "openai", Model = "test-model", ApiKey = "test-key", Endpoint = $"http://127.0.0.1:{port}/" });
+        { Provider = provider, Model = "test-model", ApiKey = "test-key", Endpoint = $"http://127.0.0.1:{port}/" });
         try
         {
             await call(client).WaitAsync(deadline.Token);
@@ -696,7 +721,7 @@ public sealed class ChatClientsTests
         }
     }
 
-    private static async Task<List<JsonElement>> ServeResponsesAsync(HttpListener listener,
+    private static async Task<List<JsonElement>> ServeResponsesAsync(HttpListener listener, string path,
         (int Status, string ContentType, string Body)[] replies, CancellationToken ct)
     {
         var requests = new List<JsonElement>();
@@ -705,7 +730,7 @@ public sealed class ChatClientsTests
             var context = await listener.GetContextAsync().WaitAsync(ct);
             try
             {
-                Assert.Equal("/responses", context.Request.Url!.AbsolutePath);
+                Assert.Equal(path, context.Request.Url!.AbsolutePath);
                 using var body = await JsonDocument.ParseAsync(context.Request.InputStream, cancellationToken: ct);
                 requests.Add(body.RootElement.Clone());
                 context.Response.StatusCode = reply.Status;

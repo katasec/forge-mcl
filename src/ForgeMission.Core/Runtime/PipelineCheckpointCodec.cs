@@ -27,8 +27,14 @@ internal static class PipelineCheckpointCodec
         try
         {
             checkpoint = JsonSerializer.Deserialize(continuation.Payload, CheckpointInfo);
-            return checkpoint is not null && ValidIdentity(checkpoint)
-                && ValidCollections(checkpoint) && ValidMessages(checkpoint.TurnMessages);
+            if (checkpoint is null || !ValidIdentity(checkpoint)
+                || !ValidCollections(checkpoint) || !ValidMessages(checkpoint.TurnMessages)) return false;
+
+            // Object-typed results deserialize as JsonElement. Restore text before providers quote it again.
+            foreach (var result in checkpoint.TurnMessages.SelectMany(message => message.Contents).OfType<FunctionResultContent>())
+                if (result.Result is JsonElement { ValueKind: JsonValueKind.String } text)
+                    result.Result = text.GetString();
+            return true;
         }
         catch (JsonException) { return false; }
     }
