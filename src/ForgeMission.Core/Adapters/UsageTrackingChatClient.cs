@@ -10,16 +10,23 @@ public sealed class UsageAccumulator
 {
     private long _input;
     private long _output;
+    private long _cacheCreation;
+    private long _cacheRead;
 
     public void Add(UsageDetails? usage)
     {
         if (usage is null) return;
-        if (usage.InputTokenCount  is { } i) System.Threading.Interlocked.Add(ref _input,  i);
-        if (usage.OutputTokenCount is { } o) System.Threading.Interlocked.Add(ref _output, o);
+        if (usage.InputTokenCount is { } i) Interlocked.Add(ref _input, i);
+        if (usage.OutputTokenCount is { } o) Interlocked.Add(ref _output, o);
+        if (usage.AdditionalCounts is not { } counts) return;
+        if (counts.TryGetValue(nameof(CacheCreationInputTokens), out var created)) Interlocked.Add(ref _cacheCreation, created);
+        if (counts.TryGetValue(nameof(CacheReadInputTokens), out var read)) Interlocked.Add(ref _cacheRead, read);
     }
 
-    public long InputTokens  => System.Threading.Interlocked.Read(ref _input);
-    public long OutputTokens => System.Threading.Interlocked.Read(ref _output);
+    public long InputTokens => Interlocked.Read(ref _input);
+    public long OutputTokens => Interlocked.Read(ref _output);
+    public long CacheCreationInputTokens => Interlocked.Read(ref _cacheCreation);
+    public long CacheReadInputTokens => Interlocked.Read(ref _cacheRead);
 }
 
 /// <summary>

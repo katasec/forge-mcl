@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using ForgeMission.Core.Adapters;
 using Katasec.Anthropic.Models;
 using Microsoft.Extensions.AI;
 
@@ -10,6 +11,12 @@ namespace ForgeMission.ChatClients;
 internal static class AnthropicMessageMapping
 {
     private const int DefaultMaxTokens = 4096;
+    private static readonly JsonElement EphemeralCache = Json(writer =>
+    {
+        writer.WriteStartObject();
+        writer.WriteString("type", "ephemeral");
+        writer.WriteEndObject();
+    });
 
     public static AnthropicRequest ToRequest(IEnumerable<ChatMessage> messages, ChatOptions? options, string model, bool stream)
     {
@@ -26,6 +33,7 @@ internal static class AnthropicMessageMapping
             MaxTokens = options?.MaxOutputTokens ?? DefaultMaxTokens,
             Stream = stream,
             Tools = tools,
+            CacheControl = tools is null ? null : EphemeralCache,
             ToolChoice = ToolChoice(options, tools),
             StopSequences = options?.StopSequences?.ToList(),
             Temperature = options?.Temperature,
@@ -74,7 +82,7 @@ internal static class AnthropicMessageMapping
         _ => new ChatFinishReason(stopReason),
     };
 
-    // Cache counts keep the keys billing already reads.
+    // Anthropic reports cache writes and reads separately from ordinary input tokens.
     public static UsageDetails Usage(AnthropicUsage input, int outputTokens)
     {
         var details = new UsageDetails
@@ -84,9 +92,9 @@ internal static class AnthropicMessageMapping
             TotalTokenCount = input.InputTokens + outputTokens,
         };
         if (input.CacheCreationInputTokens is { } cacheCreation)
-            (details.AdditionalCounts ??= [])["CacheCreationInputTokens"] = cacheCreation;
+            (details.AdditionalCounts ??= [])[nameof(UsageAccumulator.CacheCreationInputTokens)] = cacheCreation;
         if (input.CacheReadInputTokens is { } cacheRead)
-            (details.AdditionalCounts ??= [])["CacheReadInputTokens"] = cacheRead;
+            (details.AdditionalCounts ??= [])[nameof(UsageAccumulator.CacheReadInputTokens)] = cacheRead;
         return details;
     }
 

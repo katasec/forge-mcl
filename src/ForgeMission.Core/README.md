@@ -20,6 +20,7 @@ Mission semantics must be executable without coupling the language runtime to a 
 
 - Expert definitions and loading, mission/lock-file resolution, and `forge.toml` manifest reading.
 - Pipeline execution, trace/result contracts, and the provider-neutral [`IExpertRunner`](Runtime/IExpertRunner.cs) seam.
+- Core 0.5.0 tracks `CacheCreationInputTokens` and `CacheReadInputTokens` separately in [`UsageAccumulator`](Adapters/UsageTrackingChatClient.cs). Missing counts contribute zero. Pricing belongs to Billing.
 - Reusable workspace and capability contracts and dispatch primitives.
 - The user's Forge home ([`ForgeHome`](Resolution/ForgeHome.cs)) and its credential file ([`CredentialStore`](Resolution/CredentialStore.cs)).
 
