@@ -19,7 +19,7 @@ Provider SDKs and their protocol differences must stay below MCL execution. This
 ## Owns
 
 - [`ChatClients.Build`](ChatClients.cs) and [`ChatClients.BuildChatClient`](ChatClients.cs) for supported profile values.
-- OpenAI Responses client construction and missing SDK failure-content normalization in [`OpenAiResponseFailures`](OpenAiResponseFailures.cs).
+- OpenAI Responses client construction, cache accounting and failure normalization in [`OpenAiResponseMapping`](OpenAiResponseMapping.cs).
 - Azure, Ollama, and xAI Chat Completions client construction.
 - The Anthropic Messages client in [`AnthropicChatClient`](AnthropicChatClient.cs), on `Katasec.Anthropic.Models` wire types.
 - Anthropic request/response translation in [`AnthropicMessageMapping`](AnthropicMessageMapping.cs) and SSE streaming in [`AnthropicStream`](AnthropicStream.cs).
@@ -55,12 +55,13 @@ flowchart LR
 
 - Provider names are normalized by the factory; unknown values fail explicitly.
 - Every OpenAI model uses the existing SDK Responses adapter with `store=false` and encrypted reasoning included. Tool-free and tool-capable experts use the same injected `IChatClient` execution path.
+- ChatClients 0.5.0 splits OpenAI's inclusive input count into ordinary tokens, cache reads and cache writes in both plain and streaming responses. Missing cache details count as zero. An invalid split leaves the nonnegative input total in the ordinary bucket. Output and total counts stay unchanged.
 - OpenAI native failed responses without generic error content are projected to `ErrorContent` at this boundary; Core rejects that content. HTTP errors and cancellation propagate unchanged.
 - Generic protected reasoning survives Core's serialized tool continuation. The pinned SDK does not persist native reasoning item IDs; Azure Foundry project-scoped Responses endpoints requiring those IDs are not supported. Azure retains its existing Chat Completions endpoint contract.
 - Ollama and xAI use the OpenAI-compatible client with their own default endpoints.
 - Anthropic structured output is translated at this boundary; do not leak native provider types into Core.
 - Every Anthropic call sends `max_tokens` 4096 unless the caller sets one.
-- ChatClients 0.4.0 requests Anthropic's five-minute automatic prompt cache on initial and resumed calls with declared tools. Tool-free calls omit `cache_control`.
+- Anthropic requests use the five-minute automatic prompt cache on initial and resumed calls with declared tools. Tool-free calls omit `cache_control`.
 - Anthropic JSON goes only through `AnthropicJsonContext`, `JsonDocument` and `Utf8JsonWriter`; no reflection serialization.
 - Every Anthropic stream, plain or tool-mode, reports usage once and yields completed tool calls; a stream without `message_stop` throws.
 - A non-2xx Anthropic response or SSE `error` event is thrown as `InvalidOperationException` reading `The model provider (Anthropic) returned an error. Check your provider account. Details: <error.message>` (Details only when there is an `error.message`); the inner exception is `HttpRequestException`.

@@ -35,7 +35,7 @@ public static class ChatClients
             .GetResponsesClient().AsIChatClient(profile.Model)
             .AsBuilder().ConfigureOptions(chatOptions => chatOptions.RawRepresentationFactory = _ =>
                 new CreateResponseOptions { StoredOutputEnabled = false, IncludedProperties = { "reasoning.encrypted_content" } })
-            .Use(OpenAiResponseFailures.GetResponseAsync, OpenAiResponseFailures.GetStreamingResponseAsync)
+            .Use(OpenAiResponseMapping.GetResponseAsync, OpenAiResponseMapping.GetStreamingResponseAsync)
             .Build();
 #pragma warning restore OPENAI001
     }

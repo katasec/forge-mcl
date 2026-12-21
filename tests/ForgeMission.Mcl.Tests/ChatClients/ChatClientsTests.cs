@@ -168,6 +168,47 @@ public sealed class ChatClientsTests
         });
         Assert.Equal(2, usage.InputTokens);
         Assert.Equal(3, usage.OutputTokens);
+        Assert.Equal(0, usage.CacheReadInputTokens);
+        Assert.Equal(0, usage.CacheCreationInputTokens);
+    }
+
+    [Theory]
+    [InlineData(false, """{"cached_tokens":55,"cache_write_tokens":20}""", 25, 55, 20)]
+    [InlineData(true, """{"cached_tokens":55,"cache_write_tokens":20}""", 25, 55, 20)]
+    [InlineData(false, """{"cached_tokens":55}""", 45, 55, 0)]
+    [InlineData(true, """{"cached_tokens":0,"cache_write_tokens":20}""", 80, 0, 20)]
+    [InlineData(false, """{"cached_tokens":95,"cache_write_tokens":20}""", 100, 0, 0)]
+    [InlineData(true, """{"cached_tokens":-1,"cache_write_tokens":20}""", 100, 0, 0)]
+    [InlineData(false, """{"cached_tokens":55,"cache_write_tokens":-1}""", 100, 0, 0)]
+    public async Task OpenAi_SplitsInclusiveInputOnce(bool stream, string details, long ordinary, long reads, long writes)
+    {
+        var reply = ResponsesReply("completed", [], usage: new
+        {
+            input_tokens = 100, output_tokens = 3, total_tokens = 103, input_tokens_details = JsonElement.Parse(details),
+        });
+        var body = stream ? ResponsesEvent("response.completed", new
+        {
+            type = "response.completed", sequence_number = 0, response = JsonElement.Parse(reply),
+        }) : reply;
+        var usage = new UsageAccumulator();
+        await ServeOpenAiAsync([(200, stream ? "text/event-stream" : "application/json", body)], async client =>
+        {
+            using var tracked = new UsageTrackingChatClient(client, usage);
+            ChatMessage[] messages = [new(ChatRole.User, "hi")];
+            if (!stream)
+            {
+                var response = await tracked.GetResponseAsync(messages);
+                Assert.Equal(103, response.Usage?.TotalTokenCount);
+                return;
+            }
+            await foreach (var update in tracked.GetStreamingResponseAsync(messages))
+                foreach (var content in update.Contents.OfType<UsageContent>())
+                    Assert.Equal(103, content.Details.TotalTokenCount);
+        });
+        Assert.Equal(ordinary, usage.InputTokens);
+        Assert.Equal(reads, usage.CacheReadInputTokens);
+        Assert.Equal(writes, usage.CacheCreationInputTokens);
+        Assert.Equal(3, usage.OutputTokens);
     }
 
     [Fact]
@@ -621,10 +662,10 @@ public sealed class ChatClientsTests
         content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } },
     };
 
-    private static string ResponsesReply(string status, object[] output, object? error = null) => JsonSerializer.Serialize(new
+    private static string ResponsesReply(string status, object[] output, object? error = null, object? usage = null) => JsonSerializer.Serialize(new
     {
         id = "response-fixture", @object = "response", created_at = 1, model = "test-model", status, output, error,
-        usage = new { input_tokens = 2, output_tokens = 3, total_tokens = 5 },
+        usage = usage ?? new { input_tokens = 2, output_tokens = 3, total_tokens = 5 },
     });
 
     private static string ResponsesEvent(string name, object body) => $"event: {name}\ndata: {JsonSerializer.Serialize(body)}\n\n";
