@@ -4,7 +4,13 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using ForgeMission.Conversations.Contracts;
+using ForgeMission.Core.Adapters;
+using ForgeMission.Core.Experts;
+using ForgeMission.Core.Runtime;
+using ForgeMission.Parser;
+using ForgeMission.Tests.Adapters;
 using ForgeMission.Tests.Cli.Harness;
+using Microsoft.Extensions.AI;
 
 namespace ForgeMission.Tests.Cli;
 
@@ -78,7 +84,7 @@ public sealed class ForgeDurableRunTests : IDisposable
             review =>
             {
                 Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile));
-                Assert.Null(review.Launch.Package!.Selection);
+                Assert.Equal(new MissionModelSelection("openai", "gpt-6-luna"), review.Launch.Package!.Selection);
             });
         Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
         var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
@@ -99,6 +105,33 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Contains($"Read observed.md → denied by policy ({expectedReason})", console.Error);
         Assert.DoesNotContain(ExpertAssignment, console.Error);
         Assert.DoesNotContain("Private reviewer failure details", console.Error);
+    }
+
+    [Theory]
+    [InlineData("""{"text":"relevant","status":"pass","reason":"In scope."}""", MissionStatus.Pass)]
+    [InlineData("relevant", MissionStatus.Fail)]
+    public async Task Hosted_review_requires_a_structured_verdict_even_when_streaming_is_enabled(string reply, MissionStatus expected)
+    {
+        var projectFile = await WriteProjectAsync("Review@1", ["source", "."]);
+        using var host = new RunHost(_projectId, reviewHands: true);
+        using var console = new ConsoleCapture();
+        Assert.Equal(0, await InvokeRunTurnAsync(host, projectFile));
+        var package = Assert.Single(host.Created, c => c.Launch.Profile == MissionHandsProfile.NoHands).Launch.Package!;
+        var reviewer = Assert.Single(package.ResolvedExperts);
+        var expert = ExpertLoader.ParseContent(reviewer.LockPath, reviewer.ExpertMarkdown);
+        var inputs = new Dictionary<string, string> { [package.RootInputName] = host.ReviewSubmitted!.Text! };
+        var options = new PipelineRunOptions(package.RootMissionName, inputs) { StreamLlmDeltas = true, ChatHistory = new([]) };
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, reply));
+        using var client = new DirectExpertRunnerTests.StubChatClient("pass", response: response);
+
+        var result = await new PipelineRunner(new DirectExpertRunner(client)).RunAsync(
+            MclParser.Parse(package.MissionSource), new() { [expert.Name] = expert }, options);
+
+        Assert.Equal(host.ReviewSubmitted.Text, Assert.Single(client.Requests)[^1].Text);
+        Assert.Equal("step_envelope", Assert.IsType<ChatResponseFormatJson>(client.ResponseFormat).SchemaName);
+        Assert.Equal(expected, result.Status);
+        if (expected == MissionStatus.Pass) Assert.Equal("relevant", result.Text);
+        else Assert.Contains("not a valid verdict", result.FailReason);
     }
 
     [Fact]

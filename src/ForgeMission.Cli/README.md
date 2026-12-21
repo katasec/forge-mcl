@@ -104,7 +104,7 @@ flowchart LR
   named-input transport. A registry mission that declares local skills must be checked
   out and invoked through its local mission file.
 - **Hands.** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
-  tool-free reviewer on the hosted default model to compare each claimed request with the original
+  tool-free reviewer on OpenAI `gpt-6-luna` to compare each claimed request with the original
   user prompt. It includes the requesting agent's unrendered pinned assignment and the attachment's
   declared relative folders as untrusted context. The user prompt establishes authority. A relevant
   verdict lets the request proceed to Bob. With `--verbose`, the CLI shows fixed reasons for review

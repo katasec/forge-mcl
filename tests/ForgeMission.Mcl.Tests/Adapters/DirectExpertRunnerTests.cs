@@ -13,10 +13,11 @@ namespace ForgeMission.Tests.Adapters;
 public class DirectExpertRunnerTests
 {
     // Stub that returns a predetermined StepEnvelope JSON response.
-    private sealed class StubChatClient(string status, string text = "stub output", ChatResponse? response = null) : IChatClient
+    internal sealed class StubChatClient(string status, string text = "stub output", ChatResponse? response = null) : IChatClient
     {
         public ChatClientMetadata Metadata => new("stub", null, null);
         public List<IReadOnlyList<ChatMessage>> Requests { get; } = [];
+        public ChatResponseFormat? ResponseFormat { get; private set; }
 
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -24,6 +25,7 @@ public class DirectExpertRunnerTests
             CancellationToken cancellationToken = default)
         {
             Requests.Add(messages.ToList());
+            ResponseFormat = options?.ResponseFormat;
             if (response is not null) return Task.FromResult(response);
             var json = status == "fail"
                 ? $$$"""{"text":"{{{text}}}","status":"fail","reason":"stub reason"}"""
