@@ -53,7 +53,7 @@ forge-client.
 | [AuthCommands](Commands/AuthCommands.cs) | `forge registry login`, `forge login`, `forge whoami` and `forge logout`. |
 | [PlatformLogin](Commands/PlatformLogin.cs) | Platform sign-in (loopback + PKCE), key exchange, `whoami` and logout; its wire types are in [PlatformLoginContracts](Contracts/PlatformLoginContracts.cs). |
 | [ProviderCommand](Commands/ProviderCommand.cs) | `forge provider list` and `forge provider scaffold` (prints or appends a `forge.toml` provider block). |
-| [ProviderCatalog](Commands/ProviderCatalog.cs) | The providers those commands list and scaffold, one per provider `ChatClients` builds. |
+| [ProviderCatalog](Commands/ProviderCatalog.cs) | Provider names, requirements and `forge.toml` examples for listing and scaffolding. |
 | [CleanCommand](Commands/CleanCommand.cs) | `forge clean`: removes cached OCI experts and missions through `ForgeCache.Clear`. |
 | [McpCommand](Commands/McpCommand.cs) | `forge mcp`: serves one validated mission over stdio, runners built by [MissionServerBuilder](Services/MissionServerBuilder.cs). |
 | [CliHelpers](Services/CliHelpers.cs) | Shared mission loading, parsing, expert loading and validation, the `mcl.lock` path and the expert template. |
@@ -89,6 +89,10 @@ flowchart LR
   or the one named profile used by the mission's LLM steps. The hosted run pins that pair and uses
   server-managed credentials and endpoints. Missions without a matching declaration use their
   legacy hosted binding.
+- **Subscription CLI.** [Select Claude Code or Codex](../../README.md#use-a-signed-in-cli-for-a-tool-free-mission)
+  with `provider = "cli"` in the mission's `forge.toml`. The shared Client checks sign-in before
+  creating the conversation and runs the selected CLI for the active turn. These runs use
+  `NoHands` even with declared folders. The workspace reviewer stays idle.
 - **Named inputs:** `--input name=value` (text) and `--input name=@file` (one file; a folder is
   refused) are repeatable. A text file's contents become the input, so `{{name}}` is the file's text
   (at most 4 MiB). A binary file (not UTF-8, or containing a NUL byte) is uploaded instead (at most
@@ -103,7 +107,7 @@ flowchart LR
   refuses a missing skill before creating a hosted conversation. This uses the existing
   named-input transport. A registry mission that declares local skills must be checked
   out and invoked through its local mission file.
-- **Hands.** The Client attaches Hands when the conversation opens. The CLI uses its embedded,
+- **Workspace tools.** For hosted models, the Client attaches Hands when the conversation opens. The CLI uses its embedded,
   tool-free reviewer on OpenAI `gpt-6-luna` to compare each claimed request with the original
   user prompt. It includes the requesting agent's unrendered pinned assignment and the attachment's
   declared relative folders as untrusted context. The user prompt establishes authority. A relevant

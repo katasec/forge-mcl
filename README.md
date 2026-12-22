@@ -31,11 +31,30 @@ forge init mission.mcl
 forge run mission.mcl "<prompt>"
 ```
 
-The mission reasons in the cloud. Set `provider` and `model` in `forge.toml` to choose the hosted
-model. With declared project folders, Hands offers reviewed file tools and Bash. File tools are
+Forge hosts the conversation and keeps its history. By default Forge also runs the model.
+Set `provider` and `model` in the mission's `forge.toml` to choose a hosted model.
+With declared project folders, hosted models can request reviewed file tools and Bash. File tools are
 confined to the declared folders. Bash starts in the first folder and runs with the local user's
 permissions. `forge run` opens `forge.project.json` or the file passed to `--project`. See
 [run boundaries](src/ForgeMission.Cli/README.md#important-flows-and-constraints).
+
+### Use a signed-in CLI for a tool-free mission
+
+Sign in to Claude Code or Codex with your subscription. Run `forge provider scaffold cli`
+to print the Claude Opus 5.5 profile. Add it to the mission's `forge.toml`, replacing any
+existing `[providers.default]` block, or use this Codex profile instead.
+
+```toml
+[providers.default]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.3-astra"
+```
+
+Run the same `forge run` command. Supply the evidence as inputs because the model has no
+workspace tools. Forge still processes the inputs and outputs and bills hosted compute.
+The local CLI sends prompts to its provider under your account's subscription and overage
+settings. A missing login or failed CLI call stops the run without an API fallback.
 
 ## CLI releases
 
