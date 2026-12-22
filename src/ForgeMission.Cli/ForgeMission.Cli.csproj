@@ -30,7 +30,7 @@
     <IsPackable>false</IsPackable>
     <!-- Runs the code-style rules .editorconfig raises to warnings (IDE0130: namespace matches folder) on build. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <!-- IL2104/IL3053: summaries of YamlDotNet 18.0.0's reflection-based trim/AOT warnings
+    <!-- IL2104/IL3053: summaries of YamlDotNet's reflection-based trim/AOT warnings
          (need a source-gen static context to resolve; out of scope here).
          IL3050 is no longer masked: ForgeMission.Core's YamlDotNet builders now carry the
          suppression on the build method that makes the reflection .Build() call, so ILC sees it. -->
