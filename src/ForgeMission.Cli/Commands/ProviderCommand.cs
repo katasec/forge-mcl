@@ -34,7 +34,7 @@ internal static class ProviderCommand
 
     static Command BuildProviderScaffoldCommand()
     {
-        var nameArg  = new Argument<string>("name") { Description = "Provider name (openai, anthropic, azure, ollama, xai)" };
+        var nameArg = new Argument<string>("name") { Description = "Provider name" };
         nameArg.CompletionSources.Add([.. ProviderCatalog.Entries.Select(e => e.Name)]);
         // Reject an unknown provider at parse time (case-insensitive, matching the action's lookup).
         nameArg.Validators.Add(result =>

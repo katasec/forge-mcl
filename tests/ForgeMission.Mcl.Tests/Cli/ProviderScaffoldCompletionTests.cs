@@ -16,6 +16,6 @@ public sealed class ProviderScaffoldCompletionTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Subset(result.StandardOutput.Split('\n', StringSplitOptions.TrimEntries).ToHashSet(),
-            new HashSet<string> { "openai", "anthropic", "azure", "ollama", "xai" });
+            new HashSet<string> { "openai", "anthropic", "azure", "ollama", "cli", "xai" });
     }
 }

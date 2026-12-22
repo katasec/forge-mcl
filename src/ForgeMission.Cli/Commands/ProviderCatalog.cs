@@ -2,7 +2,6 @@ namespace ForgeMission.Cli.Commands;
 
 // The provider catalog surfaced by `forge provider list` / `forge provider scaffold`: the known
 // provider names, the fields each needs, a one-line note, and a ready-to-paste forge.toml block.
-// Each entry mirrors a provider ChatClients.BuildChatClient builds; the CLI is the catalog's only user.
 internal sealed record ProviderCatalogEntry(
     string Name,
     string RequiredFields,
@@ -56,6 +55,16 @@ internal static class ProviderCatalog
             model    = "llama3"              # any model pulled with 'ollama pull <name>'
             endpoint = "http://localhost:11434/v1"  # omit to use this default
             # no apiKey required for local Ollama
+            """),
+        new ProviderCatalogEntry(
+            "cli",
+            "cli, model",
+            "Signed-in Claude Code or Codex for tool-free forge run",
+            """
+            [providers.default]
+            provider = "cli"
+            cli = "claude"
+            model = "claude-opus-5-5"
             """),
         new ProviderCatalogEntry(
             "xai",
