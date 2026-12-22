@@ -59,7 +59,7 @@ forge-client.
 | [CliHelpers](Services/CliHelpers.cs) | Shared mission loading, parsing, expert loading and validation, the `mcl.lock` path and the expert template. |
 | [CliDiagnostics](Services/CliDiagnostics.cs) | Error rendering and `Die`, which throws [ForgeExitException](Services/ForgeExitException.cs) for Program's handler. |
 | [CliHttpClients](Services/CliHttpClients.cs) | The named outbound HTTP clients registered on the host. |
-| [ForgeSettings](Services/ForgeSettings.cs) | The `~/.forge/config.json` settings (API endpoint, OCI endpoint for short mission selectors) bound by the CLI host. |
+| [ForgeSettings](Services/ForgeSettings.cs) | On first use, fills missing API and OCI endpoints in `~/.forge/config.json` and adds `"localCli": {"provider": "claude", "model": "claude-opus-5-5"}` only when the whole section is absent. Existing profiles are preserved. This step only writes settings. |
 | [WebSearchBuilder](Services/WebSearchBuilder.cs) | Optional live-search wiring from xAI/Grok environment keys. |
 | [ImmediateProgress](Services/ImmediateProgress.cs) | Shows the shared Client's Hands reports at once, in order. |
 | [FreePort](Services/FreePort.cs) | Picks a free loopback port for the sign-in listener. |

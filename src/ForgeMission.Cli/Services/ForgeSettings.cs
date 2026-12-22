@@ -4,17 +4,13 @@ using ForgeMission.Core.Resolution;
 
 namespace ForgeMission.Cli.Services;
 
-// The user's local settings in ~/.forge/config.json, loaded by the CLI host's JSON configuration
-// provider: { "api": { "endpoint": "..." }, "oci": { "endpoint": "..." } }. Each consumer binds only
-// what it uses: the hosted commands the API endpoint (ForgeApiSettings), forge run the OCI base for a
-// short mission selector (ForgeOciSettings). A missing file or key means the hosted API endpoint and
-// ghcr.io/katasec. On first use forge writes the two endpoint defaults into the file and keeps
-// whatever is already there.
+// First-use defaults in ~/.forge/config.json. Endpoints default individually, while the
+// machine's localCli profile is a single choice and must never be filled in piecemeal.
 internal static class ForgeSettings
 {
     public static string DefaultPath { get; } = ForgeHome.ConfigPath;
 
-    /// <summary>Adds each missing endpoint default to the config file at <paramref name="path"/>,
+    /// <summary>Adds missing defaults to the config file at <paramref name="path"/>,
     /// creating the file when absent. A present value, a section that is not an object and a file
     /// that does not parse are left alone (the host's JSON load reports the last). Stops forge with
     /// one error line when the file cannot be written: forge needs its config file.</summary>
@@ -49,10 +45,15 @@ internal static class ForgeSettings
         }
     }
 
-    /// <summary>Adds each missing endpoint; true when it added one.</summary>
-    // | not ||: both sections must be filled.
-    private static bool AddDefaults(JsonObject config) =>
-        AddEndpoint(config, "api", ForgeApiSettings.DefaultEndpoint) | AddEndpoint(config, "oci", ForgeOciSettings.DefaultEndpoint);
+    private static bool AddDefaults(JsonObject config)
+    {
+        var changed = AddEndpoint(config, "api", ForgeApiSettings.DefaultEndpoint);
+        changed |= AddEndpoint(config, "oci", ForgeOciSettings.DefaultEndpoint);
+        if (config.ContainsKey("localCli")) return changed;
+
+        config["localCli"] = new JsonObject { ["provider"] = "claude", ["model"] = "claude-opus-5-5" };
+        return true;
+    }
 
     private static bool AddEndpoint(JsonObject config, string section, string endpoint)
     {

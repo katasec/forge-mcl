@@ -4,8 +4,7 @@ using ForgeMission.Tests.Cli.Harness;
 
 namespace ForgeMission.Tests.Cli;
 
-// ~/.forge/config.json: the file itself, api.endpoint and oci.endpoint, pinned through the process
-// with the shared harness.
+// ~/.forge/config.json defaults and preservation through the CLI process.
 public sealed class ForgeConfigTests
 {
     // Pins through the process: a malformed ~/.forge/config.json stops the command with exit 1,
@@ -98,11 +97,11 @@ public sealed class ForgeConfigTests
         var result = await harness.RunAsync("--help");
 
         Assert.Equal(0, result.ExitCode);
-        AssertConfig(harness, """{ "api": { "endpoint": "https://api.forge.katasec.com" }, "oci": { "endpoint": "ghcr.io/katasec" } }""");
+        AssertDefaultProfileAndSettings(harness, """{ "api": { "endpoint": "https://api.forge.katasec.com" }, "oci": { "endpoint": "ghcr.io/katasec" } }""");
     }
 
     // A present value is never overwritten, even blank; a section in another case is the same
-    // section; a section that is not an object is left alone. Only a missing endpoint is added.
+    // section; a section that is not an object is left alone.
     [Theory]
     [InlineData("""{ "other": "kept", "api": { "endpoint": "https://custom.example" } }""",
         """{ "other": "kept", "api": { "endpoint": "https://custom.example" }, "oci": { "endpoint": "ghcr.io/katasec" } }""")]
@@ -112,6 +111,8 @@ public sealed class ForgeConfigTests
         """{ "api": { "endpoint": " " }, "oci": { "endpoint": "ghcr.io/katasec" } }""")]
     [InlineData("""{ "api": "text" }""",
         """{ "api": "text", "oci": { "endpoint": "ghcr.io/katasec" } }""")]
+    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"}}""",
+        """{"api":{"endpoint":"a"},"oci":{"endpoint":"b"}}""")]
     public async Task An_existing_config_file_keeps_its_settings_and_gains_the_missing_defaults(string before, string after)
     {
         await using var harness = ForgeCliHarness.Start();
@@ -119,12 +120,15 @@ public sealed class ForgeConfigTests
 
         await harness.RunAsync("--help");
 
-        AssertConfig(harness, after);
+        AssertDefaultProfileAndSettings(harness, after);
     }
 
     // Nothing to add, or nothing that parses: the file is not rewritten.
     [Theory]
-    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"}}""")]
+    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"},"localCli":{"provider":"codex","model":"gpt-6.3-astra"}}""")]
+    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"},"localCli":{"provider":"codex"}}""")]
+    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"},"localCli":null}""")]
+    [InlineData("""{"api":{"endpoint":"a"},"oci":{"endpoint":"b"},"LocalCLI":{"provider":"hosted"}}""")]
     [InlineData("{ api: ")]
     public async Task A_complete_or_malformed_config_file_is_left_byte_for_byte(string contents)
     {
@@ -160,10 +164,12 @@ public sealed class ForgeConfigTests
         }
     }
 
-    private static void AssertConfig(ForgeCliHarness harness, string expected)
+    private static void AssertDefaultProfileAndSettings(ForgeCliHarness harness, string settings)
     {
+        var expected = JsonNode.Parse(settings)!.AsObject();
+        expected["localCli"] = JsonNode.Parse("""{"provider":"claude","model":"claude-opus-5-5"}""");
         var actual = JsonNode.Parse(File.ReadAllText(ConfigPath(harness)));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), actual), actual?.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(expected, actual), actual?.ToJsonString());
     }
 
     private static string ConfigPath(ForgeCliHarness harness) => Path.Combine(harness.Home, ".forge", "config.json");
