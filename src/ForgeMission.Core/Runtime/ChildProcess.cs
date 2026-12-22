@@ -5,7 +5,7 @@ namespace ForgeMission.Core.Runtime;
 
 /// <summary>Output limits for one child process. <paramref name="Label"/> names the child in the
 /// over-limit message ("{Label} stdout exceeds {limit} bytes.").</summary>
-internal readonly record struct ChildProcessLimits(int MaxOutputBytes, int MaxErrorBytes, string Label);
+public readonly record struct ChildProcessLimits(int MaxOutputBytes, int MaxErrorBytes, string Label);
 
 /// <summary>
 /// The one owner of a started child process's lifetime, shared by kind:exec experts and the
@@ -13,13 +13,13 @@ internal readonly record struct ChildProcessLimits(int MaxOutputBytes, int MaxEr
 /// cancellation or a failed read kills the process tree and joins the child before returning or
 /// throwing. The process must be started with stdin, stdout and stderr redirected.
 /// </summary>
-internal static class ChildProcess
+public static class ChildProcess
 {
     /// <summary>Writes <paramref name="input"/> to stdin, closes it, and reads bounded stdout/stderr
     /// until the child exits. Throws <see cref="OperationCanceledException"/> when
     /// <paramref name="cancellation"/> fires and <see cref="IOException"/> when a stream fails or
     /// exceeds its limit; the child has exited in every case.</summary>
-    internal static async Task<(string Output, string Error, int ExitCode)> ExchangeAsync(
+    public static async Task<(string Output, string Error, int ExitCode)> ExchangeAsync(
         Process process, string input, ChildProcessLimits limits, CancellationTokenSource cancellation)
     {
         var write = WriteInputAsync(process.StandardInput.BaseStream, input, cancellation);

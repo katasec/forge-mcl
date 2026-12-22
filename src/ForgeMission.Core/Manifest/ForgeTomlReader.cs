@@ -33,11 +33,10 @@ public static class ForgeTomlReader
     private static ForgeManifest Parse(string[] lines, string path, bool distributionOnly)
     {
         var rows = ReadRows(lines, path, distributionOnly);
-        var profiles = distributionOnly ? rows.Profiles.Where(profile => profile.Value.Count > 0) : rows.Profiles;
         return new ForgeManifest
         {
             Experts = rows.Experts,
-            Providers = BuildProviders(profiles, path),
+            Providers = BuildProviders(rows.Profiles, distributionOnly, path),
             Execution = BuildExecution(rows.Execution, path),
             Capabilities = new CapabilityConfig { Artifacts = BuildArtifactCapabilities(rows.Inputs, rows.Modes, path) },
             Package = new PackageConfig(rows.Assets),
@@ -57,7 +56,7 @@ public static class ForgeTomlReader
                 section = ReadSection(line, rows, distributionOnly, index + 1, path);
                 continue;
             }
-            if (distributionOnly && section.Name is not ("experts" or "package") && section is not { Name: "providers", Key: not null }) continue;
+            if (distributionOnly && section.Name is not ("experts" or "package") && section.Profile is null) continue;
             if (ReadAssignment(line, lines, ref index, section, distributionOnly, path) is { } assignment)
                 AddRow(rows, section, assignment.Key, assignment.Value, index + 1, path);
         }
@@ -71,8 +70,9 @@ public static class ForgeTomlReader
         if (header.StartsWith("providers.", StringComparison.Ordinal))
         {
             var name = SectionName(header, "providers.", "provider", number, path);
-            rows.Profiles[name] = new(StringComparer.Ordinal);
-            return new("providers", name);
+            var profile = new ProviderSection(name);
+            rows.Profiles.Add(profile);
+            return new("providers", Profile: profile);
         }
         if (distributionOnly) return new(header);
         if (header.StartsWith("capabilities.artifacts.inputs.", StringComparison.Ordinal))
@@ -103,15 +103,16 @@ public static class ForgeTomlReader
         var equals = line.IndexOf('=');
         if (equals <= 0) throw new ForgeTomlException($"Line {index + 1}: expected key = value", path);
         var key = line[..equals].Trim();
-        var hostedProfile = distributionOnly && section.Name == "providers";
-        if (hostedProfile && key is not ("provider" or "model")) return null;
-
         var raw = line[(equals + 1)..].Trim();
+        // A CLI selector can follow a credential. Check the whole profile before resolving any values.
+        if (section.Profile is { } profile)
+        {
+            profile.Fields.Add(new(key, raw, index + 1));
+            return null;
+        }
         if (raw.StartsWith('[') && !raw.EndsWith(']')) raw = ReadMultilineArray(raw, lines, ref index, path);
         if ((distributionOnly || section.Name == "package") && raw.StartsWith("env(", StringComparison.Ordinal))
-            return hostedProfile && key == "model"
-                ? (key, ResolveHostedModel(raw, index + 1, path))
-                : throw new ForgeTomlException($"Line {index + 1}: distribution metadata must be literal", path);
+            throw new ForgeTomlException($"Line {index + 1}: distribution metadata must be literal", path);
         return (key, ResolveValue(raw, index + 1, path));
     }
 
@@ -135,9 +136,6 @@ public static class ForgeTomlReader
                 if (key != "assets") throw new ForgeTomlException($"[package] unknown field \"{key}\"", path);
                 rows.Assets = value.AsStringArray("[package].assets", path);
                 break;
-            case "providers" when section.Key is not null:
-                rows.Profiles[section.Key][key] = value.AsString(number, path);
-                break;
             case "execution":
                 if (key is not ("backend" or "defaultTimeout")) throw new ForgeTomlException($"[execution] unknown field \"{key}\"", path);
                 rows.Execution[key] = value.AsString(number, path);
@@ -151,28 +149,50 @@ public static class ForgeTomlReader
         }
     }
 
-    private static Dictionary<string, ProviderProfile> BuildProviders(IEnumerable<KeyValuePair<string, Dictionary<string, string>>> profiles, string path)
+    private static Dictionary<string, ProviderProfile> BuildProviders(List<ProviderSection> profiles, bool distributionOnly, string path)
     {
         var providers = new Dictionary<string, ProviderProfile>(StringComparer.Ordinal);
-        foreach (var (name, rows) in profiles)
+        foreach (var sections in profiles.GroupBy(p => p.Name))
         {
+            var name = sections.Key;
+            if (sections.Count() > 1 && sections.Any(p => p.HasCliSelector))
+                throw new ForgeTomlException($"[providers.{name}] duplicate CLI profile", path);
+
+            var rows = ResolveProviderFields(sections.Last(), distributionOnly, path);
+            if (distributionOnly && rows.Count == 0) continue;
             AssertField(rows, "provider", $"[providers.{name}]", path);
             AssertField(rows, "model", $"[providers.{name}]", path);
-            var knownProviders = new[] { "openai", "anthropic", "azure", "ollama", "xai" };
+            var knownProviders = new[] { "openai", "anthropic", "azure", "ollama", "xai", "cli" };
             if (!knownProviders.Contains(rows["provider"]))
                 throw new ForgeTomlException($"[providers.{name}] provider \"{rows["provider"]}\" is not recognised. Known providers: {string.Join(", ", knownProviders)}", path);
-            ValidateProviderFields(rows, name, path);
-            providers[name] = new ProviderProfile { Provider = rows["provider"], Model = rows["model"],
+            var profile = new ProviderProfile { Provider = rows["provider"], Model = rows["model"], Cli = rows.GetValueOrDefault("cli"),
                 ApiKey = rows.GetValueOrDefault("apiKey"), Endpoint = rows.GetValueOrDefault("endpoint") };
+            if (profile.CliError is { } error)
+                throw new ForgeTomlException($"[providers.{name}] {error}", path);
+            providers[name] = profile;
         }
         return providers;
     }
 
-    private static void ValidateProviderFields(Dictionary<string, string> rows, string name, string path)
+    private static Dictionary<string, string> ResolveProviderFields(ProviderSection section, bool distributionOnly, string path)
     {
-        foreach (var key in rows.Keys)
-            if (key is not ("provider" or "model" or "apiKey" or "endpoint"))
-                throw new ForgeTomlException($"[providers.{name}] unknown field \"{key}\"", path);
+        var isCli = section.HasCliSelector;
+        string[] allowed = isCli ? ["provider", "model", "cli"] : ["provider", "model", "apiKey", "endpoint"];
+        var rows = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, raw, line) in section.Fields)
+        {
+            if (distributionOnly && !isCli && key is not ("provider" or "model")) continue;
+            if (!allowed.Contains(key))
+                throw new ForgeTomlException($"[providers.{section.Name}] unknown field \"{key}\"", path);
+            if (isCli && rows.ContainsKey(key))
+                throw new ForgeTomlException($"Line {line}: duplicate CLI field \"{key}\"", path);
+            if ((isCli || distributionOnly && key == "provider") && !IsLiteralString(raw))
+                throw new ForgeTomlException($"Line {line}: field \"{key}\" must be literal", path);
+            var value = distributionOnly && key == "model" && raw.StartsWith("env(", StringComparison.Ordinal)
+                ? ResolveHostedModel(raw, line, path) : ResolveValue(raw, line, path);
+            rows[key] = value.AsString(line, path);
+        }
+        return rows;
     }
 
     private static ExecutionConfig BuildExecution(Dictionary<string, string> rows, string path)
@@ -185,11 +205,17 @@ public static class ForgeTomlReader
         return new ExecutionConfig { Backend = rows.GetValueOrDefault("backend", "process"), DefaultTimeout = defaultTimeout };
     }
 
-    private sealed record ManifestSection(string Name, string? Key = null);
+    private sealed record ManifestSection(string Name, string? Key = null, ProviderSection? Profile = null);
+    private sealed record ProviderField(string Key, string Raw, int Line);
+    private sealed record ProviderSection(string Name)
+    {
+        internal List<ProviderField> Fields { get; } = [];
+        internal bool HasCliSelector => Fields.Any(f => f.Key == "cli" || f is { Key: "provider", Raw: "\"cli\"" });
+    }
     private sealed class ManifestRows
     {
         internal Dictionary<string, string> Experts { get; } = new(StringComparer.Ordinal);
-        internal Dictionary<string, Dictionary<string, string>> Profiles { get; } = new(StringComparer.Ordinal);
+        internal List<ProviderSection> Profiles { get; } = [];
         internal Dictionary<string, string> Execution { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, Dictionary<string, TomlValue>> Inputs { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, Dictionary<string, TomlValue>> Modes { get; } = new(StringComparer.Ordinal);

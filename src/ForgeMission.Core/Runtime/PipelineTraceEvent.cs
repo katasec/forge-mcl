@@ -67,4 +67,8 @@ public sealed record PipelineRootToolCheckpointed(
     : PipelineTraceEvent(MissionName, MissionPath, ExpertName, ExpertKind, Attempt);
 
 /// <summary>Closed tool-call shape — carries no provider SDK object.</summary>
-public sealed record PipelineToolCall(string CallId, string Name, JsonElement Arguments);
+public sealed record PipelineToolCall(string CallId, string Name, JsonElement Arguments)
+{
+    /// <summary>Reserved for Core-issued inference requests. Never a model-selected tool.</summary>
+    public const string ClientInference = "ClientInference";
+}

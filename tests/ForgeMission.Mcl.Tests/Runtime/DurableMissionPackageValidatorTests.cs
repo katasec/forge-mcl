@@ -221,6 +221,52 @@ public class DurableMissionPackageValidatorTests
     }
 
     [Fact]
+    public void Construction_rejects_CLI_credentials_even_without_the_TOML_reader()
+    {
+        var original = RootPackage();
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["default"] = new() { Provider = "cli", Cli = "codex", Model = "model", ApiKey = "exclude-key" },
+        };
+
+        Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out _, out var reason));
+        Assert.Contains("apiKey", reason);
+        Assert.DoesNotContain("exclude-key", reason);
+    }
+
+    [Fact]
+    public void CLI_model_identifier_limit_applies_to_rehashed_packages()
+    {
+        var model = "0._-" + new string('m', 124);
+        var package = RootPackage() with { Selection = new("claude-cli", model) };
+        Assert.True(DurableMissionPackageValidator.TryValidate(Rehash(package), out _, out var reason), reason);
+        var tooLong = package with { Selection = new("claude-cli", model + "m") };
+        Assert.False(DurableMissionPackageValidator.TryValidate(Rehash(tooLong), out _, out _));
+    }
+
+    [Theory]
+    [InlineData("claude", "claude-cli", "claude-opus-5-5", "default", "")]
+    [InlineData("codex", "codex-cli", "gpt-6.3-astra", "review", " using review")]
+    public void Construction_pins_the_CLI_and_model_in_the_existing_hashed_pair(
+        string cli, string provider, string model, string name, string usingClause)
+    {
+        var source = $"mission Root(message) = {{ Reader{usingClause} }}";
+        var profiles = new Dictionary<string, ProviderProfile> { [name] = new() { Provider = "cli", Cli = cli, Model = model } };
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(source, [Resolved("Reader")], [], profiles, out var package, out var reason), reason);
+
+        var (_, restored) = RoundTrip(package!);
+        AssertSameHashAndValid(package!, restored);
+        Assert.Equal(new DurableModelSelection(provider, model), restored.Selection);
+        Assert.True(DurableModelSelection.IsClientProvider(restored.Selection!.Provider));
+        Assert.False(DurableMissionPackageValidator.TryValidate(restored with { Selection = new(provider, "other") }, out _, out reason));
+        Assert.Contains("hash", reason);
+        Assert.False(DurableMissionPackageValidator.TryValidate(restored with { Selection = new("openai", model) }, out _, out reason));
+        Assert.Contains("hash", reason);
+    }
+
+    [Fact]
     public void Construction_without_a_reachable_declaration_retains_the_original_hash()
     {
         var original = RootPackage();
@@ -251,6 +297,9 @@ public class DurableMissionPackageValidatorTests
     [Theory]
     [InlineData("", "gpt-4o")]
     [InlineData("openai", "gpt 4o")]
+    [InlineData("cli", "m")]
+    [InlineData("claude-cli", "--help")]
+    [InlineData("codex-cli", "model/other")]
     public void Invalid_selection_tokens_are_rejected(string provider, string model)
     {
         var original = Rehash(RootPackage() with { Selection = new(provider, model) });

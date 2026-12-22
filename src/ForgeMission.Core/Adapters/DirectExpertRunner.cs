@@ -118,7 +118,7 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
             messages.AddRange(turnMessages);
     }
 
-    private static List<ChatMessage> BuildMessages(
+    internal static List<ChatMessage> BuildMessages(
         ExpertDefinition expert,
         Dictionary<string, object> context)
     {
@@ -154,7 +154,7 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
     // hand-written closed schema (text/status/reason only; Meta is never set by the LLM path) is the
     // only shape both providers accept. All three fields are `required` to satisfy OpenAI strict mode;
     // `reason` is nullable. The backing JsonDocument is held statically so its JsonElement stays valid.
-    private const string StepEnvelopeSchemaJson = """
+    internal const string StepEnvelopeSchemaJson = """
     {
       "type": "object",
       "properties": {
