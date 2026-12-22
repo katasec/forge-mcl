@@ -61,6 +61,7 @@ flowchart LR
 - Ollama and xAI use the OpenAI-compatible client with their own default endpoints.
 - Anthropic structured output is translated at this boundary; do not leak native provider types into Core.
 - ChatClients 0.5.1 defaults Anthropic `max_tokens` to 16,384 and honors explicit limits. A `max_tokens` stop reports `Length`, usage and an `ErrorContent` so Core rejects truncated replies before capturing tools or accepting output.
+- ChatClients 0.5.2 gives Anthropic five minutes to return a complete buffered reply or the headers of a streaming reply. Caller cancellation remains active throughout the response.
 - Anthropic requests use the five-minute automatic prompt cache on initial and resumed calls with declared tools. Tool-free calls omit `cache_control`.
 - Anthropic JSON goes only through `AnthropicJsonContext`, `JsonDocument` and `Utf8JsonWriter`; no reflection serialization.
 - Anthropic streams text immediately. The final `message_stop` update reports usage once and includes completed tool calls only after checking the stop reason. A stream without `message_stop` throws.
