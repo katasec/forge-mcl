@@ -12,6 +12,13 @@ namespace ForgeMission.Core.Runtime;
 // fingerprint, and the resumed agent turn rebuilt from a checkpoint and its tool result.
 internal static class PipelineContinuationIdentity
 {
+    internal static readonly PipelineToolDeclaration ClientDeclaration = new(PipelineToolCall.ClientInference,
+        "Return the model's final text.", JsonElement.Parse("""
+        {"type":"object","required":["messages"],"additionalProperties":false,
+         "properties":{"messages":{"type":"array","items":{"type":"object","required":["role","text"],
+          "properties":{"role":{"type":"string"},"text":{"type":"string"}},"additionalProperties":false}}}}
+        """));
+
     // A checkpoint resumes only when its inputs, pending call, tool scope and mission definition
     // all still match what this runner was composed with. Clauses short-circuit cheapest first.
     internal static bool IsResumable(
@@ -19,13 +26,17 @@ internal static class PipelineContinuationIdentity
         IReadOnlyList<string> admittedNames,
         string resultCallId,
         Program ast,
-        IReadOnlyDictionary<string, ExpertDefinition> experts)
+        IReadOnlyDictionary<string, ExpertDefinition> experts,
+        bool clientInference)
     {
         var pending = PipelineCheckpointCodec.PendingCall(checkpoint);
         return checkpoint.AdmittedInputNames.SequenceEqual(admittedNames, StringComparer.Ordinal)
             && checkpoint.RootInputs.Keys.All(name => admittedNames.Contains(name, StringComparer.Ordinal))
             && string.Equals(pending.CallId, resultCallId, StringComparison.Ordinal)
             && Declares(checkpoint.ToolDeclarations, pending.Name)
+            && (clientInference
+                ? checkpoint.RootToolScopeFingerprint == ScopeFingerprint([ClientDeclaration])
+                : !Declares(checkpoint.ToolDeclarations, PipelineToolCall.ClientInference))
             && string.Equals(checkpoint.RootToolScopeFingerprint, ScopeFingerprint(checkpoint.ToolDeclarations), StringComparison.Ordinal)
             && string.Equals(checkpoint.RootDefinitionFingerprint,
                 PipelineDefinitionFingerprint.Compute(ast, experts, checkpoint.RootMissionName), StringComparison.Ordinal);

@@ -60,6 +60,9 @@ internal sealed record PipelineLoggedValue(string? Text, double? Number, long? I
     };
 }
 
+internal sealed record ClientMessage(string Role, string Text);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSerializable(typeof(ClientMessage[]))]
 [JsonSerializable(typeof(PipelineContinuationCheckpoint))]
 internal partial class PipelineContinuationJsonContext : JsonSerializerContext;

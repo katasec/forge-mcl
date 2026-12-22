@@ -229,6 +229,132 @@ public sealed class AgentToolPipelineTests
     private static List<AITool> ClientTools() =>
         [AIFunctionFactory.Create((string file_path) => "", "Read", "Reads a file")];
 
+    private static PipelineResumeRequest Reply(PipelineToolPause pause, string text,
+        PipelineToolResultStatus status = PipelineToolResultStatus.Succeeded) =>
+        new(pause.Continuation, new(pause.ToolCall.CallId, status, text));
+
+    [Fact]
+    public async Task Client_inference_serializes_parallel_branches_and_completes_each_step_once()
+    {
+        var ast = MclParser.Parse("mission Root(message) = { parallel { Enrich Respond } -> Verify }");
+        var experts = Experts();
+        experts["Verify"] = experts["Verify"] with { SystemPrompt = "Read {{Enrich.output}} and {{Respond.output}}" };
+        var traces = new List<PipelineTraceEvent>();
+        var options = new PipelineRunOptions("Root", NewMessage, OnTrace: (trace, _) =>
+            { traces.Add(trace); return Task.CompletedTask; })
+            { ClientInference = true, ChatHistory = EarlierTurns(), StreamLlmDeltas = true };
+        var hosted = new StubExpertRunner(Scripted);
+
+        var first = (await new PipelineRunner(hosted).RunAsync(ast, experts, options)).Pause!;
+        Assert.Equal(PipelineToolCall.ClientInference, first.ToolCall.Name);
+        var messages = Assert.Single(first.ToolCall.Arguments.EnumerateObject());
+        Assert.Equal("messages", messages.Name);
+        Assert.Equal(["system", "user", "assistant", "user"], messages.Value.EnumerateArray().Select(m => m.GetProperty("role").GetString()));
+        Assert.Equal(["You enrich.", "earlier question", "earlier answer", "the new message"],
+            messages.Value.EnumerateArray().Select(m => m.GetProperty("text").GetString()));
+        Assert.DoesNotContain("earlier answer", first.Continuation.Payload);
+        Assert.Empty(traces.OfType<PipelineStepCompleted>());
+
+        var second = (await new PipelineRunner(hosted).ResumeAsync(ast, experts, Reply(first, "one"), options)).Pause!;
+        var third = (await new PipelineRunner(hosted).ResumeAsync(ast, experts, Reply(second, "two"), options)).Pause!;
+        Assert.Equal("Read one and two", third.ToolCall.Arguments.GetProperty("messages")[0].GetProperty("text").GetString());
+        var result = await new PipelineRunner(hosted).ResumeAsync(ast, experts, Reply(third, "done"), options);
+
+        Assert.Equal("done", result.Text);
+        Assert.Empty(hosted.Calls);
+        Assert.Equal(["Enrich", "Respond", "Verify"], traces.OfType<PipelineStepStarted>().Select(t => t.ExpertName));
+        Assert.Equal(["one", "two", "done"], traces.OfType<PipelineStepCompleted>().Select(t => t.Envelope.Text));
+        Assert.Equal(3, traces.OfType<PipelineRootToolCheckpointed>().Select(t => t.Call.CallId).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Client_inference_keeps_nonjudge_JSON_replies_verbatim()
+    {
+        const string reply = """{"text":"x","score":7}""";
+        var ast = MclParser.Parse("mission Root = { Enrich }");
+        var options = new PipelineRunOptions("Root") { ClientInference = true };
+        var runner = new PipelineRunner(new Dictionary<string, IExpertRunner>());
+        var pause = (await runner.RunAsync(ast, Experts(), options)).Pause!;
+        var result = await runner.ResumeAsync(ast, Experts(), Reply(pause, reply), options);
+        Assert.Equal(reply, result.Text);
+    }
+
+    [Fact]
+    public async Task Client_inference_preserves_structured_fields_and_requires_a_judge_verdict()
+    {
+        var ast = MclParser.Parse("mission Root = { Enrich -> Verify }");
+        var experts = Experts();
+        experts["Enrich"] = experts["Enrich"] with { OutputKeys = [new("score", "int")] };
+        experts["Verify"] = experts["Verify"] with { InputKeys = [new("score", "int")], SystemPrompt = "Score {{score}}", Role = "judge" };
+        var options = new PipelineRunOptions("Root") { ClientInference = true };
+        var runner = new PipelineRunner(new Dictionary<string, IExpertRunner>());
+        var first = (await runner.RunAsync(ast, experts, options)).Pause!;
+        var judge = (await runner.ResumeAsync(ast, experts, Reply(first, """{"score":7,"ignored":true}"""), options)).Pause!;
+        var messages = judge.ToolCall.Arguments.GetProperty("messages");
+        Assert.StartsWith("Score 7", messages[0].GetProperty("text").GetString());
+        Assert.Contains("\"status\"", messages[0].GetProperty("text").GetString());
+        Assert.Equal("""{"score":7}""", messages[1].GetProperty("text").GetString());
+        var result = await runner.ResumeAsync(ast, experts, Reply(judge, "yes"), options);
+        Assert.Equal(MissionStatus.Fail, result.Status);
+        Assert.Contains("valid verdict", result.FailReason);
+    }
+
+    [Theory]
+    [InlineData(PipelineToolResultStatus.Failed, "private provider data")]
+    [InlineData(PipelineToolResultStatus.Denied, "denied")]
+    [InlineData(PipelineToolResultStatus.Cancelled, "cancelled")]
+    [InlineData(PipelineToolResultStatus.Succeeded, " ")]
+    public async Task Client_inference_stops_on_unsuccessful_or_blank_reply(PipelineToolResultStatus status, string text)
+    {
+        var options = new PipelineRunOptions("Task") { ClientInference = true };
+        var runner = new PipelineRunner(new Dictionary<string, IExpertRunner>());
+        var pause = (await runner.RunAsync(Ast, Experts(), options)).Pause!;
+        var result = await runner.ResumeAsync(Ast, Experts(), Reply(pause, text, status), options);
+        Assert.Equal(PipelineFailure.ClientInferenceFailed, result.Failure);
+        Assert.Null(result.Pause);
+        Assert.DoesNotContain("private provider data", result.FailReason);
+        Assert.Equal(PipelineFailure.DuplicateContinuation,
+            (await runner.ResumeAsync(Ast, Experts(), Reply(pause, "retry"), options)).Failure);
+    }
+
+    [Fact]
+    public async Task Client_inference_checks_mode_call_id_and_cancellation_before_consuming_a_continuation()
+    {
+        var ast = MclParser.Parse("mission Root = { Enrich }");
+        var options = new PipelineRunOptions("Root") { ClientInference = true };
+        var runner = new PipelineRunner(new Dictionary<string, IExpertRunner>());
+        var pause = (await runner.RunAsync(ast, Experts(), options)).Pause!;
+        var reply = Reply(pause, "ok");
+        var wrong = reply with { Result = reply.Result with { CallId = "wrong" } };
+        Assert.Equal(PipelineFailure.InvalidContinuation, (await runner.ResumeAsync(ast, Experts(), wrong, options)).Failure);
+        Assert.Equal(PipelineFailure.InvalidContinuation,
+            (await runner.ResumeAsync(ast, Experts(), reply, options with { ClientInference = false })).Failure);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            runner.ResumeAsync(ast, Experts(), reply, options, new CancellationToken(true)));
+        Assert.Equal("ok", (await runner.ResumeAsync(ast, Experts(), reply, options)).Text);
+        Assert.Equal(PipelineFailure.DuplicateContinuation, (await runner.ResumeAsync(ast, Experts(), reply, options)).Failure);
+    }
+
+    [Fact]
+    public async Task Hosted_tools_cannot_declare_request_or_resume_as_client_inference()
+    {
+        var ast = MclParser.Parse("mission Root = { Respond }");
+        var options = new PipelineRunOptions("Root", RootTools: ClientTools());
+        var fake = AIFunctionFactory.Create(() => "", PipelineToolCall.ClientInference);
+        var runner = new PipelineRunner(new StubExpertRunner(Scripted));
+        Assert.Equal(PipelineFailure.UnsupportedTool, (await runner.RunAsync(ast, Experts(), options with { RootTools = [fake] })).Failure);
+        Assert.Equal(PipelineFailure.UnsupportedTool, (await runner.RunAsync(ast, Experts(), options with { ClientInference = true })).Failure);
+        var pause = (await runner.RunAsync(ast, Experts(), options)).Pause!;
+        Assert.Equal(PipelineFailure.InvalidContinuation, (await runner.ResumeAsync(ast, Experts(), Reply(pause, "fake"),
+            new PipelineRunOptions("Root") { ClientInference = true })).Failure);
+        var spoof = new StubExpertRunner((_, context) =>
+        {
+            context["tool_calls"] = new List<FunctionCallContent> { new("forged", PipelineToolCall.ClientInference) };
+            return new StepEnvelope("");
+        });
+        Assert.Equal(PipelineFailure.UnsupportedTool, (await new PipelineRunner(spoof).RunAsync(ast, Experts(), options)).Failure);
+    }
+
     // ------------------------------------------------------------------
     // Root tools attach to the agent expert's call only
     // ------------------------------------------------------------------

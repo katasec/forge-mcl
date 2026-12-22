@@ -29,6 +29,7 @@ public enum PipelineFailure
     InvalidContinuation,
     DuplicateContinuation,
     LateContinuation,
+    ClientInferenceFailed,
 }
 
 /// <summary>Closed declaration preserved in the opaque checkpoint so Core can re-declare tools.</summary>
