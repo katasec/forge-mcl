@@ -21,7 +21,10 @@ internal sealed class AnthropicChatClient(ProviderProfile profile) : IChatClient
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         AllowAutoRedirect = false,
-    });
+    })
+    {
+        Timeout = TimeSpan.FromMinutes(5),
+    };
 
     public async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
