@@ -8,15 +8,15 @@ using Microsoft.Extensions.AI;
 namespace ForgeMission.ChatClients;
 
 /// <summary>
-/// Turns an Anthropic Messages SSE stream into <see cref="ChatResponseUpdate"/>s: text deltas, one
-/// update per completed tool call, the finish reason, and exactly one trailing
-/// <see cref="UsageContent"/>. Thinking blocks and pings are ignored.
+/// Streams text immediately. The final update carries usage and either completed calls or an error.
 /// </summary>
 internal sealed class AnthropicStream
 {
     private readonly Dictionary<int, (string Id, string Name, StringBuilder Json)> _calls = [];
+    private readonly List<(string Id, string Name, string Json)> _completed = [];
     private AnthropicUsage _input = new();
     private int _outputTokens;
+    private string? _stopReason;
     private string? _id;
     private string? _model;
     private bool _stopped;
@@ -57,18 +57,18 @@ internal sealed class AnthropicStream
             case "content_block_delta":
                 return Delta(data);
             case "content_block_stop":
-                return CompleteCall(Parse(data, AnthropicJsonContext.Default.AnthropicContentBlockStop).Index);
+                var index = Parse(data, AnthropicJsonContext.Default.AnthropicContentBlockStop).Index;
+                if (_calls.Remove(index, out var call))
+                    _completed.Add((call.Id, call.Name, call.Json.Length == 0 ? "{}" : call.Json.ToString()));
+                return null;
             case "message_delta":
                 var delta = Parse(data, AnthropicJsonContext.Default.AnthropicMessageDelta);
                 _outputTokens = delta.Usage.OutputTokens;
-                if (delta.Delta.StopReason is not { } stopReason)
-                    return null;
-                var finish = Update([]);
-                finish.FinishReason = AnthropicMessageMapping.FinishReason(stopReason);
-                return finish;
+                _stopReason = delta.Delta.StopReason ?? _stopReason;
+                return null;
             case "message_stop":
                 _stopped = true;
-                return Update([new UsageContent(AnthropicMessageMapping.Usage(_input, _outputTokens))]);
+                return Finish();
             case "error":
                 throw AnthropicProviderError.FromHttp(status: null, data);
             default:
@@ -97,12 +97,24 @@ internal sealed class AnthropicStream
         return null;
     }
 
-    private ChatResponseUpdate? CompleteCall(int index)
+    // A closed tool block may contain unfinished JSON when the message hits its token limit.
+    private ChatResponseUpdate Finish()
     {
-        if (!_calls.Remove(index, out var call))
-            return null;
-        using var input = JsonDocument.Parse(call.Json.Length == 0 ? "{}" : call.Json.ToString());
-        return Update([new FunctionCallContent(call.Id, call.Name, AnthropicMessageMapping.Arguments(input.RootElement))]);
+        var update = Update([new UsageContent(AnthropicMessageMapping.Usage(_input, _outputTokens))]);
+        if (_stopReason is null) return update;
+        var (reason, error) = AnthropicMessageMapping.Finish(_stopReason);
+        update.FinishReason = reason;
+        if (error is not null)
+        {
+            update.Contents.Add(error);
+            return update;
+        }
+        foreach (var call in _completed)
+        {
+            using var input = JsonDocument.Parse(call.Json);
+            update.Contents.Add(new FunctionCallContent(call.Id, call.Name, AnthropicMessageMapping.Arguments(input.RootElement)));
+        }
+        return update;
     }
 
     private ChatResponseUpdate Update(IList<AIContent> contents) =>

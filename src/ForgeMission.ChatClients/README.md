@@ -60,10 +60,10 @@ flowchart LR
 - Generic protected reasoning survives Core's serialized tool continuation. The pinned SDK does not persist native reasoning item IDs; Azure Foundry project-scoped Responses endpoints requiring those IDs are not supported. Azure retains its existing Chat Completions endpoint contract.
 - Ollama and xAI use the OpenAI-compatible client with their own default endpoints.
 - Anthropic structured output is translated at this boundary; do not leak native provider types into Core.
-- Every Anthropic call sends `max_tokens` 4096 unless the caller sets one.
+- ChatClients 0.5.1 defaults Anthropic `max_tokens` to 16,384 and honors explicit limits. A `max_tokens` stop reports `Length`, usage and an `ErrorContent` so Core rejects truncated replies before capturing tools or accepting output.
 - Anthropic requests use the five-minute automatic prompt cache on initial and resumed calls with declared tools. Tool-free calls omit `cache_control`.
 - Anthropic JSON goes only through `AnthropicJsonContext`, `JsonDocument` and `Utf8JsonWriter`; no reflection serialization.
-- Every Anthropic stream, plain or tool-mode, reports usage once and yields completed tool calls; a stream without `message_stop` throws.
+- Anthropic streams text immediately. The final `message_stop` update reports usage once and includes completed tool calls only after checking the stop reason. A stream without `message_stop` throws.
 - A non-2xx Anthropic response or SSE `error` event is thrown as `InvalidOperationException` reading `The model provider (Anthropic) returned an error. Check your provider account. Details: <error.message>` (Details only when there is an `error.message`); the inner exception is `HttpRequestException`.
 
 ## Related documentation
