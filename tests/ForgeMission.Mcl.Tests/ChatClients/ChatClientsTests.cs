@@ -330,8 +330,6 @@ public sealed class ChatClientsTests
         Assert.Equal("Unknown provider 'unsupported'", exception.Message);
     }
 
-    // Phase 53.8: the Anthropic SDK sends a 250-token limit unless one is set, which cut streamed and
-    // tool-mode replies short. Read off the wire: both calls ask for the 4096-token default.
     [Fact]
     public async Task Anthropic_ToolFreeStream_SendsDefaultMaxTokensWithoutCaching()
     {
@@ -342,19 +340,21 @@ public sealed class ChatClientsTests
             }
         });
 
-        Assert.Equal(4096, body.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(16_384, body.GetProperty("max_tokens").GetInt32());
         Assert.False(body.TryGetProperty("cache_control", out _));
     }
 
-    [Fact]
-    public async Task Anthropic_ToolModeCall_SendsDefaultMaxTokensAndAutomaticCaching()
+    [Theory]
+    [InlineData(null, 16_384)]
+    [InlineData(512, 512)]
+    public async Task Anthropic_ToolModeCall_SendsMaxTokensAndAutomaticCaching(int? limit, int expected)
     {
-        var options = new ChatOptions { Tools = [AIFunctionFactory.Create((string path) => "", "Read", "Reads a file")] };
+        var options = new ChatOptions { Tools = [ReadTool()], MaxOutputTokens = limit };
 
         var body = await CaptureAnthropicRequestAsync(client =>
             client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options));
 
-        Assert.Equal(4096, body.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(expected, body.GetProperty("max_tokens").GetInt32());
         Assert.Equal("ephemeral", body.GetProperty("cache_control").GetProperty("type").GetString());
     }
 
@@ -494,6 +494,58 @@ public sealed class ChatClientsTests
         Assert.Equal(0, accumulator.CacheCreationInputTokens);
         Assert.Equal(0, accumulator.CacheReadInputTokens);
         Assert.Equal(ChatFinishReason.Stop, finishReason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Anthropic_MaxTokens_RejectsEmptyOrPartialReplyAfterCountingUsage(bool stream)
+    {
+        var body = stream ? AnthropicTextStream.Replace("end_turn", "max_tokens", StringComparison.Ordinal)
+            : """{"content":[],"stop_reason":"max_tokens","usage":{"input_tokens":25,"output_tokens":7}}""";
+        var usage = new UsageAccumulator();
+        await ServeAnthropicAsync(200, stream ? "text/event-stream" : "application/json", body, async client =>
+        {
+            using var tracked = new UsageTrackingChatClient(client, usage);
+            var runner = new DirectExpertRunner(tracked);
+            var expert = new ExpertDefinition("Respond", "any", "text", "Respond.");
+            var text = new StringBuilder();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                if (stream)
+                    await foreach (var delta in runner.StreamAsync(expert, [])) text.Append(delta);
+                else
+                    await runner.RunAsync(expert, []);
+            });
+            Assert.Contains("output token limit", error.Message);
+            Assert.Contains("truncated", error.Message);
+            Assert.Equal(stream ? "hello" : "", text.ToString());
+        });
+        Assert.Equal(25, usage.InputTokens);
+        Assert.Equal(7, usage.OutputTokens);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Anthropic_MaxTokens_SuppressesToolsAndReportsLength(bool stream)
+    {
+        var body = stream ? AnthropicToolStream.Replace("\"stop_reason\":\"tool_use\"", "\"stop_reason\":\"max_tokens\"", StringComparison.Ordinal)
+                .Replace("a.txt\\\"}", "a.txt\\\"", StringComparison.Ordinal)
+            : """{"content":[{"type":"tool_use","id":"call_1","name":"Read","input":{}}],"stop_reason":"max_tokens","usage":{"input_tokens":30,"output_tokens":12}}""";
+        await ServeAnthropicAsync(200, stream ? "text/event-stream" : "application/json", body, async client =>
+        {
+            ChatMessage[] messages = [new(ChatRole.User, "Read")];
+            var response = stream
+                ? await client.GetStreamingResponseAsync(messages, OneToolCallOptions()).ToChatResponseAsync()
+                : await client.GetResponseAsync(messages, OneToolCallOptions());
+            var contents = response.Messages.SelectMany(message => message.Contents).ToList();
+            Assert.Single(contents.OfType<ErrorContent>());
+            Assert.Empty(contents.OfType<FunctionCallContent>());
+            Assert.Equal(ChatFinishReason.Length, response.FinishReason);
+            Assert.Equal(30, response.Usage?.InputTokenCount);
+            Assert.Equal(12, response.Usage?.OutputTokenCount);
+        });
     }
 
     // Phase 69: the SDK keeps Anthropic's explanation in the response body, so a failed streamed turn

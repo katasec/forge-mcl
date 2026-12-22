@@ -10,7 +10,7 @@ namespace ForgeMission.ChatClients;
 /// <summary>Translates between Microsoft.Extensions.AI chat types and the Anthropic wire types.</summary>
 internal static class AnthropicMessageMapping
 {
-    private const int DefaultMaxTokens = 4096;
+    private const int DefaultMaxTokens = 16_384;
     private static readonly JsonElement EphemeralCache = Json(writer =>
     {
         writer.WriteStartObject();
@@ -45,23 +45,29 @@ internal static class AnthropicMessageMapping
 
     public static ChatResponse ToChatResponse(AnthropicResponse response)
     {
+        var (reason, error) = Finish(response.StopReason);
+        var contents = error is null ? Contents(response.Content) : [error];
+        return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
+        {
+            ResponseId = response.Id,
+            ModelId = response.Model,
+            FinishReason = reason,
+            Usage = Usage(response.Usage, response.Usage.OutputTokens),
+            RawRepresentation = response,
+        };
+    }
+
+    private static List<AIContent> Contents(List<AnthropicContentBlock> blocks)
+    {
         var contents = new List<AIContent>();
-        foreach (var block in response.Content)
+        foreach (var block in blocks)
         {
             if (block.Type == "text")
                 contents.Add(new TextContent(block.Text));
             else if (block.Type == "tool_use")
                 contents.Add(new FunctionCallContent(block.Id ?? string.Empty, block.Name ?? string.Empty, Arguments(block.Input)));
         }
-
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
-        {
-            ResponseId = response.Id,
-            ModelId = response.Model,
-            FinishReason = FinishReason(response.StopReason),
-            Usage = Usage(response.Usage, response.Usage.OutputTokens),
-            RawRepresentation = response,
-        };
+        return contents;
     }
 
     /// <summary>A tool_use <c>input</c> object as call arguments, each property a cloned <see cref="JsonElement"/>.</summary>
@@ -74,12 +80,12 @@ internal static class AnthropicMessageMapping
         return arguments;
     }
 
-    public static ChatFinishReason FinishReason(string stopReason) => stopReason switch
+    public static (ChatFinishReason Reason, ErrorContent? Error) Finish(string stopReason) => stopReason switch
     {
-        "end_turn" or "stop_sequence" => ChatFinishReason.Stop,
-        "max_tokens" => ChatFinishReason.Length,
-        "tool_use" => ChatFinishReason.ToolCalls,
-        _ => new ChatFinishReason(stopReason),
+        "end_turn" or "stop_sequence" => (ChatFinishReason.Stop, null),
+        "max_tokens" => (ChatFinishReason.Length, new ErrorContent("Anthropic reached the output token limit and truncated the response.")),
+        "tool_use" => (ChatFinishReason.ToolCalls, null),
+        _ => (new ChatFinishReason(stopReason), null),
     };
 
     // Anthropic reports cache writes and reads separately from ordinary input tokens.
