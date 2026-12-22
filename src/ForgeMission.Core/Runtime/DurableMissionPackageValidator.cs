@@ -115,7 +115,11 @@ public static class DurableMissionPackageValidator
         if (selection is not null) return selection;
 
         var profile = providers![profiles[0]] ?? throw new InvalidOperationException("The declared provider profile is missing.");
-        return new(profile.Provider, profile.Model);
+        if (profile.CliError is { } error)
+            throw new InvalidOperationException(error);
+        if (DurableModelSelection.IsClientProvider(profile.Provider))
+            throw new InvalidOperationException("A CLI profile must specify provider = \"cli\" and a cli field.");
+        return new(profile.Provider == "cli" ? profile.Cli + "-cli" : profile.Provider, profile.Model);
     }
 
     public static bool TryValidateInputNames(ValidatedDurableMissionPackage package,
@@ -200,8 +204,13 @@ public static class DurableMissionPackageValidator
         && !string.IsNullOrWhiteSpace(package.RootMissionName) && package.RootInputName is not null
         && package.PackageHash is not null && package.ResolvedExperts is not null
         && package.ResolvedExperts.All(ValidExpertShape) && (package.Assets ?? []).All(ValidAssetShape)
-        && (package.Selection is not { } selection || ValidModelToken(selection.Provider) && ValidModelToken(selection.Model))
+        && (package.Selection is not { } selection || ValidSelection(selection))
         && MinimumContentBytes(package) <= MaxPackageUtf8Bytes;
+
+    private static bool ValidSelection(DurableModelSelection selection) =>
+        DurableModelSelection.IsClientProvider(selection.Provider)
+            ? ProviderProfile.ValidCliModel(selection.Model)
+            : selection.Provider != "cli" && ValidModelToken(selection.Provider) && ValidModelToken(selection.Model);
 
     private static bool ValidModelToken(string? token) => !string.IsNullOrEmpty(token)
         && !token.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
@@ -337,7 +346,12 @@ public sealed record DurableMissionPackageInput(int FormatVersion, string Packag
     public DurableModelSelection? Selection { get; init; }
 }
 
-public sealed record DurableModelSelection(string Provider, string Model);
+public sealed record DurableModelSelection(string Provider, string Model)
+{
+    public static bool IsClientProvider(string? provider) =>
+        provider is ProviderProfile.Claude + "-cli" or ProviderProfile.Codex + "-cli";
+}
+
 public sealed record ValidatedDurableMissionPackage(DurableMissionPackageInput Input, MclProgram Ast,
     Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames);
 

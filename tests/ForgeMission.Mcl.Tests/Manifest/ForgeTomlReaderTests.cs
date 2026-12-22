@@ -90,6 +90,71 @@ public class ForgeTomlReaderTests : IDisposable
     }
 
     [Theory]
+    [InlineData("claude", "claude-opus-5-5")]
+    [InlineData("codex", "gpt-6.3-astra")]
+    public void Both_readers_accept_literal_CLI_profiles_in_any_field_order(string cli, string model)
+    {
+        var path = WriteTempManifest($"""
+            [providers.review]
+            model = "{model}"
+            cli = "{cli}"
+            provider = "cli"
+            """);
+
+        foreach (var manifest in new[] { ForgeTomlReader.TryRead(path), ForgeTomlReader.TryReadDistribution(path) })
+        {
+            var profile = manifest!.Providers["review"];
+            Assert.Equal("cli", profile.Provider);
+            Assert.Equal(cli, profile.Cli);
+            Assert.Equal(model, profile.Model);
+            Assert.Null(profile.ApiKey);
+            Assert.Null(profile.Endpoint);
+        }
+    }
+
+    [Theory]
+    [InlineData("provider = \"cli\"\nmodel = \"m\"")]
+    [InlineData("provider = \"openai\"\ncli = \"codex\"\nmodel = \"m\"")]
+    [InlineData("provider = \"cli\"\ncli = \"./claude\"\nmodel = \"m\"")]
+    [InlineData("provider = \"cli\"\ncli = \"codex --help\"\nmodel = \"m\"")]
+    [InlineData("provider = env(\"NO_PROVIDER\", \"cli\")\ncli = \"codex\"\nmodel = \"m\"")]
+    [InlineData("provider = \"cli\"\ncli = env(\"NO_CLI\", \"codex\")\nmodel = \"m\"")]
+    [InlineData("provider = \"cli\"\ncli = \"codex\"\nmodel = env(\"MCL_MODEL\", \"m\")")]
+    [InlineData("provider = \"cli\"\ncli = \"codex\"\nmodel = \"--help\"")]
+    [InlineData("provider = \"cli\"\ncli = \"codex\"\nmodel = \"m --help\"")]
+    [InlineData("provider = \"cli\"\ncli = \"codex\"\nmodel = \"m/2\"")]
+    [InlineData("provider = \"cli\"\ncli = \"codex\"\nmodel = \"mé\"")]
+    public void Both_readers_reject_invalid_CLI_selectors(string fields)
+    {
+        var path = WriteTempManifest("[providers.default]\n" + fields);
+        Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryRead(path));
+        Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryReadDistribution(path));
+    }
+
+    [Theory]
+    [InlineData("apiKey = env(")]
+    [InlineData("endpoint = \"https://example.invalid\"")]
+    [InlineData("flags = \"--help\"")]
+    [InlineData("provider = \"openai\"")]
+    [InlineData("cli = \"claude\"")]
+    [InlineData("model = \"previous\"")]
+    [InlineData("provider = \"openai\"\nmodel = \"old\"\n[providers.default]")]
+    public void Both_readers_reject_extra_or_duplicate_CLI_fields_before_resolving_them(string extra)
+    {
+        var path = WriteTempManifest($"""
+            [providers.default]
+            {extra}
+            provider = "cli"
+            cli = "codex"
+            model = "model"
+            """);
+
+        var error = Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryRead(path));
+        Assert.DoesNotContain("malformed env", error.Message);
+        Assert.Equal(error.Message, Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryReadDistribution(path)).Message);
+    }
+
+    [Theory]
     [InlineData(null, "gpt-4o-mini")]
     [InlineData("gpt-4o", "gpt-4o")]
     public void Distribution_model_uses_MCL_MODEL_or_its_literal_fallback(string? value, string expected)
