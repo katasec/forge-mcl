@@ -101,6 +101,6 @@ public sealed record PipelineRootToolCheckpointed(
 /// <summary>Closed tool-call shape — carries no provider SDK object.</summary>
 public sealed record PipelineToolCall(string CallId, string Name, JsonElement Arguments)
 {
-    /// <summary>Reserved for Core-issued inference requests. Never a model-selected tool.</summary>
+    /// <summary>Reserved name of the retired inference pause. Generic tools and continuations reject it.</summary>
     public const string ClientInference = "ClientInference";
 }

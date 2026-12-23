@@ -61,6 +61,5 @@ internal sealed record PipelineLoggedValue(string? Text, double? Number, long? I
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
-[JsonSerializable(typeof(ClientMessage[]))]
 [JsonSerializable(typeof(PipelineContinuationCheckpoint))]
 internal partial class PipelineContinuationJsonContext : JsonSerializerContext;

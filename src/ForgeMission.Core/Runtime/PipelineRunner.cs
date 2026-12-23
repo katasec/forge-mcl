@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using ForgeMission.Core.Adapters;
 using ForgeMission.Core.Experts;
 using ForgeMission.Core.Manifest;
@@ -53,17 +52,15 @@ public sealed class PipelineRunner
     {
         var rootTools = options.RootTools ?? [];
         if (options.RecordModelCalls) options = WithRecording(options);
-        if (rootTools.Count == 0 && !options.ClientInference)
+        if (rootTools.Count == 0)
             return await RunCoreAsync(ast, experts, options, new RunState { ReportingToken = ct }, string.Empty, ct);
-        if (ConflictingTools(options))
+        if (DeclaresReservedTool(rootTools))
             return Failure(options.MissionName, PipelineFailure.UnsupportedTool);
 
         // A run that can pause sees only the root inputs a resume will see again.
         var admittedNames = DurableMissionInputPolicy.AdmittedNames(ast, experts, options.MissionName);
         var rootInputs = RootInputs(admittedNames, options.Vars);
-        IReadOnlyList<PipelineToolDeclaration> declarations = options.ClientInference
-            ? [PipelineContinuationIdentity.ClientDeclaration]
-            : rootTools.Select(PipelineContinuationIdentity.ToDeclaration).ToList();
+        var declarations = rootTools.Select(PipelineContinuationIdentity.ToDeclaration).ToList();
         var scope = new PauseScope(rootTools, declarations, options.MissionName,
             PipelineDefinitionFingerprint.Compute(ast, experts, options.MissionName), rootInputs, admittedNames,
             Guid.NewGuid().ToString("N"), ordinal: 0);
@@ -72,8 +69,7 @@ public sealed class PipelineRunner
 
     private static PipelineRunOptions WithRecording(PipelineRunOptions options)
     {
-        if (options.OnTrace is not { } write || options.ClientInference
-            || options.RootTools is { Count: > 0 } || options.StreamLlmDeltas)
+        if (options.OnTrace is not { } write || options.RootTools is { Count: > 0 } || options.StreamLlmDeltas)
             throw new ArgumentException("Recording requires OnTrace and non-streaming, tool-free model calls.", nameof(options));
 
         // A cancelled write while the run is live is a fault. Task.WhenAll must surface it
@@ -94,9 +90,8 @@ public sealed class PipelineRunner
         return options with { OnTrace = RecordAsync };
     }
 
-    private static bool ConflictingTools(PipelineRunOptions options) =>
-        options.RootTools is { Count: > 0 } tools
-        && (options.ClientInference || tools.Any(tool => tool.Name == PipelineToolCall.ClientInference));
+    private static bool DeclaresReservedTool(IList<AITool>? tools) =>
+        tools?.Any(tool => tool.Name == PipelineToolCall.ClientInference) == true;
 
     /// <summary>Resumes a paused root-tool run after a fresh runner has been composed.</summary>
     public async Task<MissionResult> ResumeAsync(
@@ -111,20 +106,15 @@ public sealed class PipelineRunner
 
         var root = checkpoint.RootMissionName;
         var admittedNames = DurableMissionInputPolicy.AdmittedNames(ast, experts, root);
-        if (observers.RecordModelCalls || ConflictingTools(observers) || !PipelineContinuationIdentity.IsResumable(
-                checkpoint, admittedNames, request.Result.CallId, ast, experts, observers.ClientInference))
+        if (observers.RecordModelCalls || DeclaresReservedTool(observers.RootTools) || !PipelineContinuationIdentity.IsResumable(
+                checkpoint, admittedNames, request.Result.CallId, ast, experts))
             return Failure(root, PipelineFailure.InvalidContinuation);
 
         ct.ThrowIfCancellationRequested();
         if (ConsumeLocalContinuation(checkpoint) is { } localFailure)
             return Failure(root, localFailure);
 
-        if (observers.ClientInference && (request.Result.Status != PipelineToolResultStatus.Succeeded
-            || string.IsNullOrWhiteSpace(request.Result.Content)))
-            return new MissionResult(root, string.Empty, MissionStatus.Fail, ModelInvocationException.NoReply,
-                Failure: PipelineFailure.ClientInferenceFailed);
-
-        IList<AITool> tools = observers.ClientInference ? [] : checkpoint.ToolDeclarations.Select(tool => (AITool)new Katasec.AITools.DeclaredTool(
+        var tools = checkpoint.ToolDeclarations.Select(tool => (AITool)new Katasec.AITools.DeclaredTool(
             tool.Name, tool.Description, tool.InputSchema)).ToList();
         var scope = new PauseScope(tools, checkpoint.ToolDeclarations, root, checkpoint.RootDefinitionFingerprint,
             checkpoint.RootInputs, admittedNames, checkpoint.RootExecutionId, checkpoint.ContinuationOrdinal);
@@ -403,7 +393,7 @@ public sealed class PipelineRunner
     private static bool RequiresSourceOrder(Step step, MissionAttempt attempt)
     {
         bool Ordered(Step candidate) => attempt.Experts.TryGetValue(candidate.ExpertName, out var expert)
-            && (attempt.Options.RecordModelCalls ? expert.Kind == ExpertKinds.Llm : attempt.Run.Scope!.CanPause(expert));
+            && (attempt.Options.RecordModelCalls ? expert.Kind == ExpertKinds.Llm : expert.IsAgent);
         return attempt.Ast.FindMission(step.ExpertName) is not null
             ? DurableMissionInputPolicy.ReachableSteps(attempt.Ast, step.ExpertName).Any(Ordered)
             : Ordered(step);
@@ -585,55 +575,25 @@ public sealed class PipelineRunner
             return ReplayLogged(logged, context);
 
         var inputs = ExpertFields.PrepareInputs(expert, name => ResolveInput(step, input, context, name));
-        var client = run.Scope is { ClientInference: true } && expert.Kind == ExpertKinds.Llm;
-        var runner = client ? null : RunnerFor(expert, step, attempt.Options, key, attempt.Number);
-        var reply = run.InferenceReplyFor(key);
-        var recorded = reply is null ? await TraceStepStartedAsync(step, key, expert, attempt, ct) : null;
-
+        var runner = RunnerFor(expert, step, attempt.Options, key, attempt.Number);
+        var recorded = await TraceStepStartedAsync(step, key, expert, attempt, ct);
         var before = new Dictionary<string, object>(context, StringComparer.Ordinal);
-        StepEnvelope envelope;
-        if (runner is null)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (reply is null) return RequestInference(expert, before, inputs);
-            envelope = new StepEnvelope(reply);
-        }
-        else
-        {
-            var turn = run.ResumeTurnFor(key);
-            object? responseMessages;
-            (envelope, responseMessages) = await RunWithInputsAsync(
-                runner, step, key, expert, context, inputs, before, turn, attempt, recorded, inParallel, ct);
-            if (TakeRootCalls(run, expert, context) is { } calls)
-                return new StepInvocation(envelope, Replayed: false, calls, NormalizeToolTurn(turn, responseMessages, calls));
-        }
+        var turn = run.ResumeTurnFor(key);
+        var (envelope, responseMessages) = await RunWithInputsAsync(
+            runner, step, key, expert, context, inputs, before, turn, attempt, recorded, inParallel, ct);
+        if (TakeRootCalls(run, expert, context) is { } calls)
+            return new StepInvocation(envelope, Replayed: false, calls, NormalizeToolTurn(turn, responseMessages, calls));
 
         // A failed model call stops the run. A rejected verdict is a step failure that can loop.
         if (recorded is not null && envelope.Status == StepEnvelope.Fail)
             return new StepInvocation(envelope, false, null, [], new MissionResult(attempt.MissionPath[0], "",
                 MissionStatus.Fail, envelope.Reason, attempt.Number, PipelineFailure.ClientInferenceFailed));
-        if ((client || recorded is not null) && expert.IsJudge)
+        if (recorded is not null && expert.IsJudge)
             envelope = JudgeVerdict.Parse(envelope.Text);
         envelope = ExpertFields.Publish(expert, envelope, context);
         var outputs = envelope.Status == StepEnvelope.Fail ? null : expert.OutputKeys;
         run.Record(new PipelineStepLogEntry(key, envelope.Text, envelope.Status, envelope.Reason, StepWrites(before, context, outputs)));
         return new StepInvocation(envelope, Replayed: false, null, []);
-    }
-
-    private static StepInvocation RequestInference(ExpertDefinition expert, Dictionary<string, object> snapshot,
-        IReadOnlyDictionary<string, object> inputs)
-    {
-        ApplyInputs(snapshot, inputs);
-        var messages = DirectExpertRunner.CopyText(DirectExpertRunner.BuildTextMessages(expert, snapshot));
-        var arguments = new Dictionary<string, object?>
-        {
-            ["messages"] = JsonSerializer.SerializeToElement(messages, PipelineContinuationJsonContext.Default.ClientMessageArray),
-        };
-        var id = Guid.NewGuid().ToString("N");
-        var call = new FunctionCallContent(id, PipelineToolCall.ClientInference, arguments);
-        // The checkpoint needs only the pending identity. Prompts and history travel in the request.
-        var pending = new FunctionCallContent(id, PipelineToolCall.ClientInference);
-        return new StepInvocation(new StepEnvelope(""), false, [call], [new ChatMessage(ChatRole.Assistant, [pending])]);
     }
 
     private static (object? Value, bool Named) ResolveInput(
@@ -706,7 +666,7 @@ public sealed class PipelineRunner
         RunState run,
         IReadOnlyList<ChatMessage>? turn)
     {
-        if (!expert.IsAgent || run.Scope is not { ClientInference: false } scope) return;
+        if (!expert.IsAgent || run.Scope is not { } scope) return;
 
         context[ContextKeys.Tools] = scope.Tools;
         // One call per pause is Core's rule (PipelineToolPause holds exactly one ToolCall).
@@ -796,7 +756,7 @@ public sealed class PipelineRunner
     // An agent in a pausable run that asked for root tool calls pauses instead of being logged.
     private static IReadOnlyList<FunctionCallContent>? TakeRootCalls(
         RunState run, ExpertDefinition expert, Dictionary<string, object> context)
-        => run.Scope is { ClientInference: false } && expert.IsAgent
+        => run.Scope is not null && expert.IsAgent
            && context.Remove(ContextKeys.ToolCalls, out var raw) && raw is IReadOnlyList<FunctionCallContent> calls
             ? calls
             : null;
@@ -819,8 +779,7 @@ public sealed class PipelineRunner
         CancellationToken ct)
     {
         var scope = attempt.Run.Scope!;
-        if (!scope.ClientInference)
-            await TraceStepCompletedAsync(step, key, expert, invocation.Envelope, attempt, ct);
+        await TraceStepCompletedAsync(step, key, expert, invocation.Envelope, attempt, ct);
 
         if (calls.Count != 1) return Failure(scope.RootMissionName, PipelineFailure.MultipleOutstandingTools);
         var call = PipelineToolCallConversion.From(calls[0]);
@@ -984,7 +943,6 @@ public sealed class PipelineRunner
         private readonly string? _pausedKey;
         private readonly string? _pausedExpert;
         private readonly IReadOnlyList<ChatMessage>? _resumeTurn;
-        private readonly string? _inferenceReply;
 
         public RunState(PauseScope? scope = null) => Scope = scope;
 
@@ -997,8 +955,7 @@ public sealed class PipelineRunner
                 _log[entry.Key] = entry;
             _pausedKey = checkpoint.PausedKey;
             _pausedExpert = checkpoint.ExpertName;
-            if (scope.ClientInference) _inferenceReply = result.Content;
-            else _resumeTurn = PipelineContinuationIdentity.ResumedTurn(checkpoint, result);
+            _resumeTurn = PipelineContinuationIdentity.ResumedTurn(checkpoint, result);
             Replaying = true;
         }
 
@@ -1017,14 +974,13 @@ public sealed class PipelineRunner
             {
                 if (_log.TryGetValue(key, out var entry)) return entry;
             }
-            if (key != _pausedKey || expertName != _pausedExpert || !Scope!.CanPause(expert))
+            if (key != _pausedKey || expertName != _pausedExpert || !expert.IsAgent)
                 throw new ReplayDivergedException();
             Replaying = false;
             return null;
         }
 
         public IReadOnlyList<ChatMessage>? ResumeTurnFor(string key) => key == _pausedKey ? _resumeTurn : null;
-        public string? InferenceReplyFor(string key) => key == _pausedKey ? _inferenceReply : null;
 
         public void Record(PipelineStepLogEntry entry)
         {
@@ -1051,8 +1007,6 @@ public sealed class PipelineRunner
         private int _ordinal = ordinal;
 
         public IList<AITool> Tools { get; } = tools;
-        public bool ClientInference { get; } = declarations is [{ Name: PipelineToolCall.ClientInference }];
-        public bool CanPause(ExpertDefinition expert) => ClientInference ? expert.Kind == ExpertKinds.Llm : expert.IsAgent;
         public IReadOnlyList<PipelineToolDeclaration> Declarations { get; } = declarations;
         public string RootMissionName { get; } = rootMissionName;
         public string DefinitionFingerprint { get; } = definitionFingerprint;
