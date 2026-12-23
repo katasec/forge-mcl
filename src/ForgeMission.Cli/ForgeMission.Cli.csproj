@@ -12,14 +12,9 @@
     <PackageReference Include="System.CommandLine" />
     <PackageReference Include="Katasec.OciClient" />
     <PackageReference Include="Katasec.Forge.Client" />
-    <PackageReference Include="Katasec.Forge.Hands" />
     <PackageReference Include="Katasec.Forge.Client.Contracts" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.Extensions.Http" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="Resources/ReviewHandsRequest.md" LogicalName="ForgeMission.Cli.Resources.ReviewHandsRequest.md" />
   </ItemGroup>
 
   <PropertyGroup>

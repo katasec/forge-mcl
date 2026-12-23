@@ -7,8 +7,8 @@ using Katasec.OciClient;
 
 namespace ForgeMission.Cli.Commands;
 
-// Hosted-mission and packaging commands: `forge run` (run a mission as a cloud conversation in a
-// project) and `forge publish` (package a mission directory into an OCI artifact and push it).
+// Run and packaging commands: `forge run` (run locally with cloud history in a project)
+// and `forge publish` (package a mission directory into an OCI artifact and push it).
 // `forge run` picks the project file (--project, else ./forge.project.json) and hands off to
 // ForgeDurableRun. `forge publish` checks for mission.mcl, resolves the tagged target with OciReference,
 // packs with MissionBundle, reads the registry token from CredentialStore and pushes with
@@ -23,13 +23,14 @@ internal static class HostedMissionCommands
         var missionArg = new Argument<string>("mission") { Description = "A .mcl path or OCI reference" };
         var promptArg = new Argument<string>("prompt") { Description = "The mission's free-text input" };
         var projectOpt = new Option<string?>("--project") { Description = "Project file (default ./forge.project.json)" };
-        var verboseOpt = new Option<bool>("--verbose") { Description = "Show the turn's expert steps, Hands use and errors on stderr" };
+        var verboseOpt = new Option<bool>("--verbose") { Description = "Show expert steps, model requests and results, and errors on stderr" };
         var inputOpt = new Option<string[]>("--input")
         {
             Description = "A named mission input, repeatable: name=value for text, name=@file for a file (a text file's contents)",
             AllowMultipleArgumentsPerToken = false,
         };
-        var cmd = new Command("run", "Run a mission as a cloud conversation in a project and print the answer");
+        var cmd = new Command("run", "Run a mission locally, keep its cloud history, and print the answer. " +
+            "LLM steps use a signed-in Claude or Codex CLI.");
         cmd.Add(missionArg);
         cmd.Add(promptArg);
         cmd.Add(projectOpt);

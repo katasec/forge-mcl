@@ -1,7 +1,7 @@
 ---
 type: software-component
 title: Forge CLI
-description: Native-AOT command surface that composes mission authoring, cloud runs, publishing and the MCP wrapper.
+description: Native-AOT command surface that composes mission authoring, local runs with cloud history, publishing and the MCP wrapper.
 resource: src/ForgeMission.Cli
 tags: [cli, composition, aot, forge]
 ---
@@ -14,7 +14,7 @@ Exposes the `forge` executable and composes existing components into user-facing
 
 ## Why this exists
 
-One command surface connects mission setup, cloud runs, publishing and `forge mcp`. The CLI
+One command surface connects mission setup, local runs, publishing and `forge mcp`. The CLI
 handles user input and output; the components it calls own language semantics, provider protocols,
 and services.
 
@@ -46,9 +46,9 @@ forge-client.
 | [CommandActions](Commands/CommandActions.cs) | Sets each command's async action and maps Ctrl+C/SIGTERM to exit code 130. |
 | [MissionDevCommands](Commands/MissionDevCommands.cs) | `forge init`, `forge validate`, `forge list experts` and `forge expert init`. |
 | [HostedMissionCommands](Commands/HostedMissionCommands.cs) | `forge run` wiring and project-file choice; `forge publish` packs a mission and pushes it to an OCI registry. |
-| [ForgeDurableRun](Commands/ForgeDurableRun.cs) | `forge run`: one turn of a mission as a cloud conversation in the project, with Hands. |
+| [ForgeDurableRun](Commands/ForgeDurableRun.cs) | `forge run` runs one local turn and follows the project's cloud conversation. |
 | [RunInputs](Commands/RunInputs.cs) | `forge run --input`: parses and checks named inputs and builds the turn's `MissionNamedInputs`. |
-| [RunTranscript](Commands/RunTranscript.cs) | `forge run --verbose`: one stderr line per expert step, Hands use, error or unfinished run. |
+| [RunTranscript](Commands/RunTranscript.cs) | `forge run --verbose` prints expert steps, model requests and results, and errors to stderr. |
 | [ForgeProject](Commands/ForgeProject.cs) | Creates a project declaration or renames a hosted project through the shared Client. |
 | [AuthCommands](Commands/AuthCommands.cs) | `forge registry login`, `forge login`, `forge whoami` and `forge logout`. |
 | [PlatformLogin](Commands/PlatformLogin.cs) | Platform sign-in (loopback + PKCE), key exchange, `whoami` and logout; its wire types are in [PlatformLoginContracts](Contracts/PlatformLoginContracts.cs). |
@@ -61,7 +61,7 @@ forge-client.
 | [CliHttpClients](Services/CliHttpClients.cs) | The named outbound HTTP clients registered on the host. |
 | [ForgeSettings](Services/ForgeSettings.cs) | The `~/.forge/config.json` settings (API endpoint, OCI endpoint for short mission selectors) bound by the CLI host. |
 | [WebSearchBuilder](Services/WebSearchBuilder.cs) | Optional live-search wiring from xAI/Grok environment keys. |
-| [ImmediateProgress](Services/ImmediateProgress.cs) | Shows the shared Client's Hands reports at once, in order. |
+| [ImmediateProgress](Services/ImmediateProgress.cs) | Shows the shared Client's reports at once, in order. |
 | [FreePort](Services/FreePort.cs) | Picks a free loopback port for the sign-in listener. |
 
 ## Communicates with
@@ -81,18 +81,13 @@ flowchart LR
 
 - **Run:** `forge run <mission.mcl|oci-ref> "<prompt>"` reads `./forge.project.json`, or the file
   given by `--project <file>`, and starts a new conversation each launch through the Client
-  (`StartAsync`, `ProjectConversation.RunTurnAsync`). The run is a cloud conversation in the
-  Conversation Host, readable after the CLI exits. A missing project stops with the Client's one
+  (`StartAsync`, `ProjectConversation.RunTurnAsync`). The pipeline runs locally and the
+  Conversation Host keeps its history after the CLI exits. A missing project stops with the Client's one
   message naming `forge project create`. The final answer goes to stdout; diagnostics, the
   `--verbose` transcript and the conversation ID go to stderr.
-- **Hosted model selection.** In `forge.toml`, set the `provider` and `model` in `[providers.default]`
-  or the one named profile used by the mission's LLM steps. The hosted run pins that pair and uses
-  server-managed credentials and endpoints. Missions without a matching declaration use their
-  legacy hosted binding.
-- **Subscription CLI.** [Select Claude Code or Codex](../../README.md#use-a-signed-in-cli-for-a-tool-free-mission)
-  with `provider = "cli"` in the mission's `forge.toml`. The shared Client checks sign-in before
-  creating the conversation and runs the selected CLI for the active turn. These runs use
-  `NoHands` even with declared folders. The workspace reviewer stays idle.
+- Missions with LLM steps use one signed-in [Claude Code or Codex profile](../../README.md#use-a-signed-in-cli-for-a-tool-free-mission)
+  with `provider = "cli"` in the mission's `forge.toml`. The Client checks sign-in before
+  creating the conversation and uses the selected CLI for model calls.
 - **Named inputs:** `--input name=value` (text) and `--input name=@file` (one file; a folder is
   refused) are repeatable. A text file's contents become the input, so `{{name}}` is the file's text
   (at most 4 MiB). A binary file (not UTF-8, or containing a NUL byte) is uploaded instead (at most
@@ -107,16 +102,8 @@ flowchart LR
   refuses a missing skill before creating a hosted conversation. This uses the existing
   named-input transport. A registry mission that declares local skills must be checked
   out and invoked through its local mission file.
-- **Workspace tools.** For hosted models, the Client attaches Hands when the conversation opens. The CLI uses its embedded,
-  tool-free reviewer on OpenAI `gpt-6-luna` to compare each claimed request with the original
-  user prompt. It includes the requesting agent's unrendered pinned assignment and the attachment's
-  declared relative folders as untrusted context. The user prompt establishes authority. A relevant
-  verdict lets the request proceed to Bob. With `--verbose`, the CLI shows fixed reasons for review
-  denials. Core's
-  [`WorkspaceGuard`](../ForgeMission.Core/Tools/WorkspaceGuard.cs) confines Read, Write, and Edit to
-  the project's declared folders. Bash starts in the first declared folder and runs under the
-  local user's shell permissions and environment. Empty projects get `NoHands`. Hands reports print
-  on stderr as `error: …`.
+- **Local execution:** Model calls use the `NoHands` profile. Supply model context as inputs.
+  A mission's `exec` steps run under the local user's permissions.
 - **Composition:** `Program` registers the commands; each command file wires existing owners. Provider and search behavior belong in
   [Chat Clients](../ForgeMission.ChatClients/README.md) and [Scout](../ForgeMission.Scout/README.md);
   OCI retrieval belongs in [Mission Registry](../ForgeMission.MissionRegistry/README.md).

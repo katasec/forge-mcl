@@ -2,7 +2,7 @@
 
 `forge-mcl` owns the Mission Control Language runtime: parsing, provider-neutral execution,
 provider adapters, web search, generic OCI registry pulls, and the Native AOT `forge` CLI
-(`forge run` against Forge cloud, `forge publish`, and the `forge mcp` wrapper).
+(`forge run` with local execution and cloud history, `forge publish`, and the `forge mcp` wrapper).
 
 It deliberately does not own a mission catalog, baked mission fallback, hosted Runner,
 conversations, platform accounts, or billing. Those remain consumer-owned concerns.
@@ -31,11 +31,9 @@ forge init mission.mcl
 forge run mission.mcl "<prompt>"
 ```
 
-Forge hosts the conversation and keeps its history. By default Forge also runs the model.
-Set `provider` and `model` in the mission's `forge.toml` to choose a hosted model.
-With declared project folders, hosted models can request reviewed file tools and Bash. File tools are
-confined to the declared folders. Bash starts in the first folder and runs with the local user's
-permissions. `forge run` opens `forge.project.json` or the file passed to `--project`. See
+Forge runs the pipeline locally and keeps the conversation history in the cloud.
+`forge run` opens `forge.project.json` or the file passed to `--project`. For missions with LLM
+steps, configure a signed-in Claude Code or Codex model in the mission's `forge.toml`. See
 [run boundaries](src/ForgeMission.Cli/README.md#important-flows-and-constraints).
 
 ### Use a signed-in CLI for a tool-free mission
@@ -51,10 +49,9 @@ cli = "codex"
 model = "gpt-6.3-astra"
 ```
 
-Run the same `forge run` command. Supply the evidence as inputs because the model has no
-workspace tools. Forge still processes the inputs and outputs and bills hosted compute.
-The local CLI sends prompts to its provider under your account's subscription and overage
-settings. A missing login or failed CLI call stops the run without an API fallback.
+Run the same `forge run` command. Supply evidence as named inputs. The local CLI sends prompts
+to its provider under your account's subscription and overage settings. Forge records the model
+messages, expert steps, and final outcome in the cloud conversation.
 
 ## CLI releases
 

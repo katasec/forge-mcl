@@ -4,26 +4,20 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using ForgeMission.Conversations.Contracts;
-using ForgeMission.Core.Adapters;
-using ForgeMission.Core.Experts;
-using ForgeMission.Core.Runtime;
-using ForgeMission.Parser;
-using ForgeMission.Tests.Adapters;
 using ForgeMission.Tests.Cli.Harness;
-using Microsoft.Extensions.AI;
 
 namespace ForgeMission.Tests.Cli;
 
-// forge run --project (Phase 76, Hands by default): the durable run opens the project, attaches
-// Hands rooted at the project folder before it submits the turn, and feeds the followed events
-// to the attachment. The CLI is loaded through reflection like the other CLI tests. The output
-// pins capture the console, so the class runs in the console collection.
+// The CLI runs one local turn and follows its recorded history. The console collection also
+// isolates the in-process PATH used to select the test subscription CLI.
 [Collection(ConsoleCollection.Name)]
 public sealed class ForgeDurableRunTests : IDisposable
 {
     private const string Source = "mission Review(task) = {\n  Researcher\n}\n";
     private const string ExpertAssignment = "Inspect the selected source for {{task}}.";
-    private const string Expert = "---\nname: Researcher\nkind: llm\nrole: agent\ninput: task\noutput: answer\n---\n" + ExpertAssignment;
+    private const string ModelExpert = "---\nname: Researcher\nkind: llm\nrole: judge\ninput: task\noutput: answer\n---\n" + ExpertAssignment;
+    private const string ModelReply = """{"status":"pass","text":"done"}""";
+    private const string RuleExpert = "---\nname: Researcher\nkind: rule\ncheck: word_count >= 1\ninput: task\noutput: answer\n---\nCheck.\n";
     private static readonly Assembly Forge = Assembly.LoadFrom(ForgeCliHarness.ForgeDllPath);
     private static readonly MethodInfo RunTurn = Forge.GetType("ForgeMission.Cli.Commands.ForgeDurableRun", throwOnError: true)!
         .GetMethod("RunTurnAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -32,106 +26,39 @@ public sealed class ForgeDurableRunTests : IDisposable
 
     private readonly string _home = Path.Combine(Path.GetTempPath(), "forge-durable-run-" + Guid.NewGuid().ToString("N"));
     private readonly Guid _projectId = Guid.NewGuid();
+    private readonly string? _originalPath = Environment.GetEnvironmentVariable("PATH");
+    private string? _cliBin;
 
     public ForgeDurableRunTests() => Directory.CreateDirectory(_home);
 
-    public void Dispose() => Directory.Delete(_home, recursive: true);
-
-    [Fact]
-    public async Task Hands_attaches_before_the_turn_is_submitted_and_receives_the_followed_events()
+    public void Dispose()
     {
-        var projectFile = await WriteProjectAsync("Review@1");
-        using var host = new RunHost(_projectId);
-
-        var exit = await InvokeRunTurnAsync(host, projectFile);
-
-        Assert.Equal(0, exit);
-        var routes = host.Requests;
-        Assert.True(routes.IndexOf("/api/AttachMissionHands") is >= 0 and var attach &&
-            attach < routes.IndexOf("/api/SubmitMissionTurn"), string.Join(", ", routes));
-        Assert.Contains("/api/ClaimMissionHandsWork", routes);
-        Assert.Equal(MissionHandsProfile.ProjectWorkspaceAndTerminal, host.Launch!.Profile);
-        Assert.Null(host.Launch.Package!.Selection);
+        Environment.SetEnvironmentVariable("PATH", _originalPath);
+        Directory.Delete(_home, recursive: true);
+        if (_cliBin is not null)
+            Directory.Delete(_cliBin, recursive: true);
     }
 
-    [Theory]
-    [InlineData("irrelevant", "The Hands request was judged irrelevant to the user prompt.")]
-    [InlineData("uncertain", "The Hands reviewer did not establish relevance to the user prompt.")]
-    [InlineData(null, "The Hands reviewer could not complete the review.")]
-    public async Task The_hosted_reviewer_is_tool_free_and_reports_the_safe_denial_reason(string? reviewAnswer, string expectedReason)
+    [SkippableFact]
+    public async Task Local_run_pins_the_subscription_and_records_an_expert_turn()
     {
-        const string unrelatedInput = "private input for the primary mission";
-        var projectFile = await WriteProjectAsync("Review@1", ["source", "."]);
-        await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), Source.Replace("Review(task)", "Review(task, style)", StringComparison.Ordinal));
-        await File.AppendAllTextAsync(Path.Combine(_home, "forge.toml"), """
-            [providers.default]
-            provider = "anthropic"
-            model = "claude-opus-5-5"
-            """);
+        Skip.If(OperatingSystem.IsWindows(), "The fake subscription CLI is a POSIX executable.");
+        var projectFile = await WriteProjectAsync("Review@1", ["source", "."], reply: ModelReply);
         var declaration = await File.ReadAllBytesAsync(projectFile);
-        using var host = new RunHost(_projectId, reviewHands: true, reviewAnswer: reviewAnswer);
+        using var host = new RunHost(_projectId);
         using var console = new ConsoleCapture();
 
-        var exit = await InvokeRunTurnAsync(host, projectFile, verbose: true, inputs: [$"style={unrelatedInput}"]);
-
-        Assert.Equal((0, "done\n"), (exit, console.Out));
-        Assert.Collection(host.Created,
-            primary =>
-            {
-                Assert.Equal((_projectId, MissionHandsProfile.ProjectWorkspaceAndTerminal), (primary.ProjectId, primary.Launch.Profile));
-                Assert.Equal(new MissionModelSelection("anthropic", "claude-opus-5-5"), primary.Launch.Package!.Selection);
-            },
-            review =>
-            {
-                Assert.Equal((_projectId, MissionHandsProfile.NoHands), (review.ProjectId, review.Launch.Profile));
-                Assert.Equal(new MissionModelSelection("openai", "gpt-6-luna"), review.Launch.Package!.Selection);
-            });
-        Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
-        var reviewed = Assert.IsType<SubmitMissionTurnRequest>(host.ReviewSubmitted);
-        using var reviewInput = JsonDocument.Parse(reviewed.Text!);
-        var payload = reviewInput.RootElement;
-        Assert.Equal(5, payload.EnumerateObject().Count());
-        Assert.Equal("write a file", payload.GetProperty("originalPrompt").GetString());
-        Assert.Equal("Read", payload.GetProperty("toolName").GetString());
-        Assert.Equal("""{"file_path":"secret.md"}""", payload.GetProperty("arguments").GetRawText());
-        Assert.Equal(ExpertAssignment, payload.GetProperty("expertAssignment").GetString());
-        Assert.Equal(["source", "."], payload.GetProperty("workspaceFolders").EnumerateArray().Select(folder => folder.GetString()));
-        Assert.DoesNotContain(unrelatedInput, reviewed.Text);
-        Assert.DoesNotContain(_home, reviewed.Text);
-        var result = Assert.IsType<SubmitMissionToolResultRequest>(host.HandsResult);
-        Assert.Single(host.Requests, route => route == "/api/SubmitMissionHandsResult");
-        Assert.Equal(MissionToolOutcome.DeniedByPolicy, result.Outcome);
-        Assert.Equal(expectedReason, result.Reason);
-        Assert.Contains($"Read observed.md → denied by policy ({expectedReason})", console.Error);
-        Assert.DoesNotContain(ExpertAssignment, console.Error);
-        Assert.DoesNotContain("Private reviewer failure details", console.Error);
-    }
-
-    [Theory]
-    [InlineData("""{"text":"relevant","status":"pass","reason":"In scope."}""", MissionStatus.Pass)]
-    [InlineData("relevant", MissionStatus.Fail)]
-    public async Task Hosted_review_requires_a_structured_verdict_even_when_streaming_is_enabled(string reply, MissionStatus expected)
-    {
-        var projectFile = await WriteProjectAsync("Review@1", ["source", "."]);
-        using var host = new RunHost(_projectId, reviewHands: true);
-        using var console = new ConsoleCapture();
         Assert.Equal(0, await InvokeRunTurnAsync(host, projectFile));
-        var package = Assert.Single(host.Created, c => c.Launch.Profile == MissionHandsProfile.NoHands).Launch.Package!;
-        var reviewer = Assert.Single(package.ResolvedExperts);
-        var expert = ExpertLoader.ParseContent(reviewer.LockPath, reviewer.ExpertMarkdown);
-        var inputs = new Dictionary<string, string> { [package.RootInputName] = host.ReviewSubmitted!.Text! };
-        var options = new PipelineRunOptions(package.RootMissionName, inputs) { StreamLlmDeltas = true, ChatHistory = new([]) };
-        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, reply));
-        using var client = new DirectExpertRunnerTests.StubChatClient("pass", response: response);
 
-        var result = await new PipelineRunner(new DirectExpertRunner(client)).RunAsync(
-            MclParser.Parse(package.MissionSource), new() { [expert.Name] = expert }, options);
-
-        Assert.Equal(host.ReviewSubmitted.Text, Assert.Single(client.Requests)[^1].Text);
-        Assert.Equal("step_envelope", Assert.IsType<ChatResponseFormatJson>(client.ResponseFormat).SchemaName);
-        Assert.Equal(expected, result.Status);
-        if (expected == MissionStatus.Pass) Assert.Equal("relevant", result.Text);
-        else Assert.Contains("not a valid verdict", result.FailReason);
+        Assert.Equal("done\n", console.Out);
+        Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
+        Assert.Equal(MissionHandsProfile.NoHands, host.Launch!.Profile);
+        Assert.Equal(new MissionModelSelection("codex-cli", TestSubscriptionCli.Model), host.Launch.Package!.Selection);
+        Assert.Equal("/api/CreateMissionConversation", host.Requests[0]);
+        Assert.DoesNotContain(host.Requests, route => route.Contains("Hands", StringComparison.Ordinal));
+        Assert.DoesNotContain("/api/SubmitMissionTurn", host.Requests);
+        Assert.Equal([typeof(LocalRunStepStarted), typeof(LocalRunModelRequested), typeof(LocalRunModelSucceeded),
+            typeof(LocalRunStepSucceeded), typeof(LocalRunSucceeded)], host.Facts.Select(fact => fact.GetType()));
     }
 
     [Fact]
@@ -168,7 +95,7 @@ public sealed class ForgeDurableRunTests : IDisposable
         var directory = harness.WorkingDirectory;
         Directory.CreateDirectory(Path.Combine(directory, "experts", "Researcher"));
         await File.WriteAllTextAsync(Path.Combine(directory, "m.mcl"), Source);
-        await File.WriteAllTextAsync(Path.Combine(directory, "experts", "Researcher", "expert.md"), Expert);
+        await File.WriteAllTextAsync(Path.Combine(directory, "experts", "Researcher", "expert.md"), RuleExpert);
 
         var result = await harness.RunAsync("run", "./m.mcl", "hello");
 
@@ -187,8 +114,8 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         var exit = await RunTurnAsync(host);
 
-        Assert.Equal((0, "done\n"), (exit, console.Out));
-        Assert.Equal($"conversation: {host.ConversationId}\n", WithoutHandsNotice(console.Error));
+        Assert.Equal((0, "write a file\n"), (exit, console.Out));
+        Assert.Equal($"conversation: {host.ConversationId}\n", console.Error);
     }
 
     [Fact]
@@ -199,7 +126,7 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         var exit = await RunTurnAsync(host);
 
-        Assert.Equal((1, "", $"conversation: {host.ConversationId}\n"), (exit, console.Out, WithoutHandsNotice(console.Error)));
+        Assert.Equal((1, "", $"conversation: {host.ConversationId}\n"), (exit, console.Out, console.Error));
     }
 
     [Fact]
@@ -217,48 +144,44 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Equal("done\n", console.Out);
-        Assert.Equal($"error: error reason\nerror: text only\nconversation: {host.ConversationId}\n", WithoutHandsNotice(console.Error));
+        Assert.Equal($"error: error reason\nerror: text only\nconversation: {host.ConversationId}\n", console.Error);
     }
 
     // --verbose renders the turn with RunTranscript on stderr; stdout stays the answer.
-    [Fact]
-    public async Task Verbose_prints_the_expert_steps_and_errors_once_on_stderr_and_the_same_stdout()
+    [SkippableFact]
+    public async Task Verbose_prints_the_raw_model_reply_and_deduplicates_the_expert_and_final_answer()
     {
-        using var host = new RunHost(_projectId, turnEvents:
-        [
-            (ConversationEventKind.ParticipantStarted, "Researcher", null),
-            (ConversationEventKind.Error, "text only", null),
-            (ConversationEventKind.ParticipantMessage, "done", null),
-        ]);
+        Skip.If(OperatingSystem.IsWindows(), "The fake subscription CLI is a POSIX executable.");
+        using var host = new RunHost(_projectId);
         using var console = new ConsoleCapture();
+        var project = await WriteProjectAsync("Review@1", reply: ModelReply);
 
-        var exit = await RunTurnAsync(host, verbose: true);
+        var exit = await InvokeRunTurnAsync(host, project, verbose: true);
 
         Assert.Equal((0, "done\n"), (exit, console.Out));
-        // The attachment's own notice lands on stderr at a time of its own, so the pin checks
-        // order and count rather than the exact text.
+        Assert.Equal("done", Assert.IsType<LocalRunStepSucceeded>(host.Facts[^2]).Text);
+        Assert.Equal("done", Assert.IsType<LocalRunSucceeded>(host.Facts[^1]).Text);
         var error = console.Error;
         var lines = error.Split('\n');
-        Assert.Single(lines, line => line == "error: text only");
         Assert.Single(lines, line => line == "done");
-        Assert.True(error.IndexOf("[Researcher · ", StringComparison.Ordinal) is var step and >= 0
-            && step < error.IndexOf("error: text only", StringComparison.Ordinal)
-            && error.IndexOf("error: text only", StringComparison.Ordinal) < error.IndexOf("done\n", StringComparison.Ordinal), error);
+        var started = Array.FindIndex(lines, line => line.StartsWith("[Review:Researcher · ", StringComparison.Ordinal));
+        var request = Array.FindIndex(lines, line => line.StartsWith("model request [step 1]: [", StringComparison.Ordinal));
+        var result = Array.IndexOf(lines, $"model result [step 1]: {ModelReply}");
+        var answer = Array.IndexOf(lines, "done");
+        Assert.True(started >= 0 && started < request && request < result && result < answer, error);
+        Assert.DoesNotContain(ModelReply, console.Out);
         Assert.Contains($"conversation: {host.ConversationId}\n", error);
     }
-
-    /// <summary>The controlled Host's claim finds no work, and the attachment reports that on
-    /// stderr at a time of its own; the pins compare the rest.</summary>
-    private static string WithoutHandsNotice(string error) =>
-        string.Join("", error.Split('\n').Where(line => !line.StartsWith("error: file operation", StringComparison.Ordinal))
-            .Select(line => line.Length == 0 ? "" : line + "\n"));
 
     private async Task<int> RunTurnAsync(RunHost host, bool verbose = false, string[]? inputs = null) =>
         await InvokeRunTurnAsync(host, await WriteProjectAsync("Review@1"), verbose, inputs);
 
-    private Task<int> InvokeRunTurnAsync(RunHost host, string projectFile, bool verbose = false, string[]? inputs = null) =>
-        (Task<int>)RunTurn.Invoke(null,
-            [host, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", inputs ?? [], "ghcr.io/katasec", verbose, CancellationToken.None])!;
+    private async Task<int> InvokeRunTurnAsync(RunHost host, string projectFile, bool verbose = false, string[]? inputs = null)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        return await (Task<int>)RunTurn.Invoke(null,
+            [host, projectFile, Path.Combine(_home, "mission.mcl"), "write a file", inputs ?? [], "ghcr.io/katasec", verbose, timeout.Token])!;
+    }
 
     // forge run --input (Phase 76 decision 7): name=value is text; name=@file is the file. A text
     // file's contents become the input's text; a binary file is uploaded for an exec step. The prompt
@@ -272,13 +195,18 @@ public sealed class ForgeDurableRunTests : IDisposable
         Directory.SetCurrentDirectory(_home);
         using var host = new RunHost(_projectId);
         int exit;
-        try { exit = await RunTurnAsync(host, inputs: ["style=terse", "notes=@notes.txt", "image=@image.bin"]); }
+        try
+        {
+            var project = await WriteProjectAsync("Review@1",
+                source: Source.Replace("Review(task)", "Review(task, style, notes, image)", StringComparison.Ordinal));
+            exit = await InvokeRunTurnAsync(host, project, inputs: ["style=terse", "notes=@notes.txt", "image=@image.bin"]);
+        }
         finally { Directory.SetCurrentDirectory(previous); }
 
         Assert.Equal(0, exit);
         var routes = host.Requests;
         Assert.True(routes.IndexOf("/api/UploadMissionInput") is >= 0 and var upload &&
-            upload < routes.IndexOf("/api/SubmitMissionTurn"), string.Join(", ", routes));
+            upload < routes.IndexOf("/api/StartLocalMissionTurn"), string.Join(", ", routes));
         Assert.Single(routes, route => route == "/api/UploadMissionInput");
         var submitted = host.Submitted!;
         Assert.Null(submitted.Text);
@@ -318,8 +246,8 @@ public sealed class ForgeDurableRunTests : IDisposable
         harness.WriteConfig($$"""{"api": {"endpoint":"{{stub.Address}}" } }""");
         var args = harness.WriteLocalRun();
         var skill = "test-skill-" + Guid.NewGuid().ToString("N");
-        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
-            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.AppendAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "\n[package]\nassets = [\"forge.skills.json\"]\n");
         await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
             $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
 
@@ -338,8 +266,8 @@ public sealed class ForgeDurableRunTests : IDisposable
         harness.SignIn("https://example.invalid");
         var args = harness.WriteLocalRun();
         var skill = "test-skill-" + Guid.NewGuid().ToString("N");
-        await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
-            "[package]\nassets = [\"forge.skills.json\"]\n");
+        await File.AppendAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.toml"),
+            "\n[package]\nassets = [\"forge.skills.json\"]\n");
         await File.WriteAllTextAsync(Path.Combine(harness.WorkingDirectory, "forge.skills.json"),
             $$"""[{"name":"{{skill}}","input":"skill_text"}]""");
 
@@ -350,47 +278,45 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Empty(harness.Proxy.Attempts);
     }
 
-    private async Task<string> WriteProjectAsync(string mission, string[]? folders = null)
+    private async Task<string> WriteProjectAsync(string mission, string[]? folders = null, string source = Source, string? reply = null)
     {
         folders ??= ["."];
         foreach (var folder in folders)
             Directory.CreateDirectory(Path.Combine(_home, folder));
         Directory.CreateDirectory(Path.Combine(_home, "experts", "Researcher"));
-        await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), Source);
-        await File.WriteAllTextAsync(Path.Combine(_home, "experts", "Researcher", "expert.md"), Expert);
-        await File.WriteAllTextAsync(Path.Combine(_home, "forge.toml"), "[experts]\nResearcher = \"https://invalid.example/Researcher\"\n");
+        await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), source);
+        await File.WriteAllTextAsync(Path.Combine(_home, "experts", "Researcher", "expert.md"), reply is null ? RuleExpert : ModelExpert);
+        await File.WriteAllTextAsync(Path.Combine(_home, "forge.toml"),
+            "[experts]\nResearcher = \"https://invalid.example/Researcher\"\n\n" + (reply is null ? "" : TestSubscriptionCli.Profile));
+        if (reply is not null)
+        {
+            _cliBin ??= Directory.CreateTempSubdirectory("forge-test-cli-").FullName;
+            TestSubscriptionCli.Install(_cliBin, reply);
+            Environment.SetEnvironmentVariable("PATH", _cliBin + Path.PathSeparator + _originalPath);
+        }
         var projectFile = Path.Combine(_home, "forge.project.json");
         await File.WriteAllTextAsync(projectFile,
             "{\"projectId\":\"" + _projectId + "\",\"missions\":[\"" + mission + "\"],\"folders\":" + JsonSerializer.Serialize(folders) + "}");
         return projectFile;
     }
 
-    // The primary run's stream holds its reply until the client handles the Hands request.
-    // When enabled, the reviewer has its own conversation and a controlled answer.
+    /// <summary>Projects committed local facts into the SSE stream the CLI follows.</summary>
     private sealed class RunHost(Guid projectId,
-        IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)>? turnEvents = null,
-        bool reviewHands = false, string? reviewAnswer = "irrelevant")
+        IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)>? turnEvents = null)
         : HttpMessageHandler, IHttpClientFactory
     {
-        private readonly IReadOnlyList<(ConversationEventKind Kind, string? Text, string? Reason)> _turnEvents =
-            turnEvents ?? [(ConversationEventKind.ParticipantMessage, "done", null)];
-        private readonly TaskCompletionSource _handsHandled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Pipe _stream = new();
         private readonly Lock _gate = new();
         private readonly List<string> _requests = [];
-        private readonly Dictionary<Guid, StartedRun> _runs = [];
+        private Guid _attemptId;
+        private long _sequence;
+        private ConversationRunStatus _status = ConversationRunStatus.Queued;
 
         public DurableMissionLaunch? Launch { get; private set; }
         public SubmitMissionTurnRequest? Submitted { get; private set; }
-        public SubmitMissionTurnRequest? ReviewSubmitted { get; private set; }
-        public SubmitMissionToolResultRequest? HandsResult { get; private set; }
         public Guid? UploadedCommandId { get; private set; }
-
         public Guid ConversationId { get; private set; }
-
-        public CreateMissionConversationRequest[] Created
-        {
-            get { lock (_gate) return [.. _runs.Values.Select(run => run.Create)]; }
-        }
+        public List<LocalRunFact> Facts { get; } = [];
 
         public List<string> Requests
         {
@@ -408,164 +334,109 @@ public sealed class ForgeDurableRunTests : IDisposable
             lock (_gate) _requests.Add(route);
             if (route == "/api/UploadMissionInput")
                 return Upload(request, await request.Content!.ReadAsByteArrayAsync(ct));
+
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             return route switch
             {
                 "/api/CreateMissionConversation" => Create(body),
-                "/api/GetConversation" => Snapshot(body),
-                "/api/SubmitMissionTurn" => Submit(body),
-                "/api/StreamConversationEvents" => Stream(body),
-                "/api/ClaimMissionHandsWork" => Claim(body),
-                "/api/GetMissionHandsWork" when reviewHands => Work(body),
-                "/api/SubmitMissionHandsResult" when reviewHands => Result(body),
-                // Every other Hands route: the attachment waits for work.
-                _ => Raw("{\"status\":\"awaitingHands\"}"),
+                "/api/GetConversation" => Snapshot(),
+                "/api/StartLocalMissionTurn" => await StartAsync(body),
+                "/api/AppendLocalRunFact" => await AppendAsync(body),
+                "/api/StreamConversationEvents" => Stream(),
+                _ => throw new InvalidOperationException($"Unexpected conversation route: {route}"),
             };
         }
 
         private HttpResponseMessage Create(string body)
         {
             var created = Read<CreateMissionConversationRequest>(body);
-            var id = ConversationDeterministicIds.MissionConversation(created.CommandId);
-            lock (_gate)
-            {
-                if (_runs.Count == 0)
-                {
-                    ConversationId = id;
-                    Launch = created.Launch;
-                }
-                _runs.Add(id, new StartedRun(id, created));
-            }
-            return Json(new CreateMissionConversationResponse(id, 1, created.Launch));
+            ConversationId = ConversationDeterministicIds.MissionConversation(created.CommandId);
+            Launch = created.Launch;
+            return Json(new CreateMissionConversationResponse(ConversationId, 0, created.Launch), HttpStatusCode.Created);
         }
 
-        // ForgeAPI's reply to an upload: the reference bound to the command and input name.
         private HttpResponseMessage Upload(HttpRequestMessage request, byte[] bytes)
         {
             var commandId = Guid.Parse(request.Headers.GetValues("X-Forge-Command-Id").Single());
             UploadedCommandId = commandId;
             var name = request.Headers.GetValues("X-Forge-Input-Name").Single();
             return Json(new MissionContentReference(ConversationDeterministicIds.Body(commandId, "mission-content/input/" + name),
-                bytes.Length, ConversationBodies.Sha256Hex(bytes), "application/octet-stream", MissionContentKind.Input));
+                bytes.Length, ConversationBodies.Sha256Hex(bytes), "application/octet-stream", MissionContentKind.Input), HttpStatusCode.Accepted);
         }
 
-        private HttpResponseMessage Submit(string body)
+        private async Task<HttpResponseMessage> StartAsync(string body)
         {
             var submitted = Read<SubmitMissionTurnRequest>(body);
-            var run = RunFor(submitted.ConversationId);
-            run.AttemptId = Guid.NewGuid();
-            if (run.Id == ConversationId)
-            {
-                Submitted = submitted;
-                if (reviewHands)
-                {
-                    using var arguments = JsonDocument.Parse("""{"file_path":"secret.md"}""");
-                    run.Tool = new(Guid.NewGuid(), run.Id, run.AttemptId, "Review", "Researcher", "read", "Read",
-                        arguments.RootElement.Clone());
-                }
-            }
-            else
-            {
-                ReviewSubmitted = submitted;
-                if (reviewAnswer is null)
-                    return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("Private reviewer failure details") };
-            }
-            return Json(new SubmitMissionTurnResponse(run.Id, Guid.NewGuid(), run.AttemptId, 2, ConversationRunStatus.Running));
+            Submitted = submitted;
+            _attemptId = ConversationDeterministicIds.MissionTurnAttempt(submitted.CommandId);
+            _status = ConversationRunStatus.Running;
+            await EmitAsync(ConversationEventKind.UserMessage, submitted.Text ?? submitted.Inputs?.Strings.GetValueOrDefault("task"));
+            await EmitAsync(ConversationEventKind.RunStatus, status: _status);
+            return Json(new StartLocalMissionTurnResponse(ConversationId, ConversationDeterministicIds.MissionTurn(submitted.CommandId),
+                _attemptId, _sequence, _status, DateTimeOffset.UtcNow.AddMinutes(5)), HttpStatusCode.Accepted);
         }
 
-        private HttpResponseMessage Claim(string body)
+        private async Task<HttpResponseMessage> AppendAsync(string body)
         {
-            if (reviewHands)
+            var request = Read<AppendLocalRunFactRequest>(body);
+            Assert.Equal((ConversationId, _attemptId, Facts.Count + 1), (request.ConversationId, request.RunId, request.Ordinal));
+            Facts.Add(request.Fact);
+            await (request.Fact switch
             {
-                var claim = Read<ClaimMissionHandsWorkRequest>(body);
-                return Json(new ClaimMissionHandsWorkResponse(MissionHandsStatus.InFlight, null, RunFor(claim.ConversationId).Tool!.ToolRequestId));
-            }
-            _handsHandled.TrySetResult();
-            return Json(new ClaimMissionHandsWorkResponse(MissionHandsStatus.AwaitingHands, "nothing to claim in this test", null));
-        }
-
-        private HttpResponseMessage Work(string body)
-        {
-            var query = Read<GetMissionHandsWorkRequest>(body);
-            var run = RunFor(query.ConversationId);
-            var attachment = new MissionHandsAttachment(run.Id, query.AttachmentId, query.ApplicationSessionId,
-                run.Create.Launch, DateTimeOffset.UtcNow);
-            return Json(new MissionHandsWorkItem(MissionHandsStatus.InFlight, attachment, run.Tool, 4));
-        }
-
-        private HttpResponseMessage Result(string body)
-        {
-            HandsResult = Read<SubmitMissionToolResultRequest>(body);
-            _handsHandled.TrySetResult();
-            return Json(new MissionHandsResult(MissionHandsStatus.Completed, 4));
-        }
-
-        private HttpResponseMessage Stream(string body)
-        {
-            var run = RunFor(Read<ReadConversationEventsRequest>(body).ConversationId);
-            var pipe = new Pipe();
-            _ = Task.Run(async () =>
-            {
-                var sequence = 3L;
-                var primary = run.Id == ConversationId;
-                if (primary)
-                {
-                    using var observedArguments = JsonDocument.Parse("""{"file_path":"observed.md"}""");
-                    var observed = run.Tool is { } tool ? tool with { Arguments = observedArguments.RootElement } : null;
-                    await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsRequested, null, null, null, observed);
-                    // The timeout lets the test fail on its assertions if the client does not handle the request.
-                    await Task.WhenAny(_handsHandled.Task, Task.Delay(TimeSpan.FromSeconds(5)));
-                    if (HandsResult is { } result)
-                        await WriteEventAsync(pipe.Writer, run, sequence++, ConversationEventKind.MissionHandsResult, result.Content,
-                            result.Reason, null, outcome: result.Outcome);
-                }
-                var events = primary ? _turnEvents : [(ConversationEventKind.ParticipantMessage, reviewAnswer, null)];
-                foreach (var (kind, text, reason) in events)
-                    await WriteEventAsync(pipe.Writer, run, sequence++, kind, text, reason, null);
-                await WriteEventAsync(pipe.Writer, run, sequence, ConversationEventKind.RunStatus, null, null, ConversationRunStatus.Completed);
-                await pipe.Writer.CompleteAsync();
+                LocalRunStepStarted step => EmitAsync(ConversationEventKind.ParticipantStarted,
+                    $"{step.MissionPath[^1]}:{step.ExpertName}", attempt: step.Attempt, stepOrdinal: request.Ordinal),
+                LocalRunModelRequested model => EmitAsync(ConversationEventKind.ModelRequested,
+                    JsonSerializer.Serialize(model.Messages, ConversationContractsJsonContext.Default.LocalRunModelMessageArray), stepOrdinal: model.StepOrdinal),
+                LocalRunModelSucceeded model => EmitAsync(ConversationEventKind.ModelResult, model.Text, stepOrdinal: model.StepOrdinal),
+                LocalRunModelFailed model => EmitAsync(ConversationEventKind.ModelResult, reason: model.Text, stepOrdinal: model.StepOrdinal),
+                LocalRunStepSucceeded step => EmitAsync(ConversationEventKind.ParticipantMessage, step.Text, attempt: 1, stepOrdinal: step.StepOrdinal),
+                LocalRunStepFailed step => EmitAsync(ConversationEventKind.Error, reason: step.Text, attempt: 1, stepOrdinal: step.StepOrdinal),
+                LocalRunSucceeded run => FinishAsync(ConversationRunStatus.Completed, run.Text),
+                LocalRunFailed run => FinishAsync(ConversationRunStatus.Failed, run.Text),
+                _ => throw new InvalidOperationException("Unexpected local fact."),
             });
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) };
+            return Json(new LocalRunFactReceipt(_attemptId, request.Ordinal, _sequence, _status));
         }
 
-        private static async Task WriteEventAsync(PipeWriter writer, StartedRun run, long sequence, ConversationEventKind kind,
-            string? text, string? reason, ConversationRunStatus? status, MissionToolRequest? tool = null, MissionToolOutcome? outcome = null)
+        private async Task FinishAsync(ConversationRunStatus status, string text)
         {
-            var item = new ConversationEvent(tool?.ToolRequestId ?? Guid.NewGuid(), 1, run.Id, run.AttemptId, sequence, kind,
-                ConversationParticipant.User, null, text, reason, null, status, DateTimeOffset.UtcNow,
-                MissionHandsRequest: tool, MissionHandsOutcome: outcome);
+            if (turnEvents is not null)
+                foreach (var (kind, value, reason) in turnEvents)
+                    await EmitAsync(kind, value, reason);
+            else if (status == ConversationRunStatus.Failed)
+                await EmitAsync(ConversationEventKind.Error, reason: text);
+            else if (!string.IsNullOrWhiteSpace(text))
+                await EmitAsync(ConversationEventKind.ParticipantMessage, text);
+            _status = status;
+            await EmitAsync(ConversationEventKind.RunStatus, status: status);
+            await _stream.Writer.CompleteAsync();
+        }
+
+        private async Task EmitAsync(ConversationEventKind kind, string? text = null, string? reason = null,
+            int? attempt = null, int? stepOrdinal = null, ConversationRunStatus? status = null)
+        {
+            var item = new ConversationEvent(Guid.NewGuid(), 1, ConversationId, _attemptId, ++_sequence, kind,
+                ConversationParticipant.Forge, attempt, text, reason, null, status, DateTimeOffset.UtcNow, StepOrdinal: stepOrdinal);
             var json = JsonSerializer.Serialize(item, ConversationContractsJsonContext.Default.ConversationEvent);
-            await writer.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"));
+            await _stream.Writer.WriteAsync(Encoding.UTF8.GetBytes($"data: {json}\n\n"));
         }
 
-        private HttpResponseMessage Snapshot(string body)
+        private HttpResponseMessage Stream() => new(HttpStatusCode.OK)
         {
-            var run = RunFor(Read<GetConversationRequest>(body).ConversationId);
-            var snapshot = new ConversationSnapshot(run.Id, null, 1, ConversationRunStatus.Completed,
-                DateTimeOffset.UtcNow, ConversationPurpose.MissionConversation, projectId, run.Create.Launch);
-            return Json(new GetConversationResponse(snapshot));
-        }
+            Content = new StreamContent(_stream.Reader.AsStream()),
+        };
 
-        private StartedRun RunFor(Guid conversationId)
-        {
-            lock (_gate) return _runs[conversationId];
-        }
-
-        private sealed record StartedRun(Guid Id, CreateMissionConversationRequest Create)
-        {
-            public Guid AttemptId { get; set; }
-            public MissionToolRequest? Tool { get; set; }
-        }
+        private HttpResponseMessage Snapshot() => Json(new GetConversationResponse(new ConversationSnapshot(
+            ConversationId, null, _sequence, _status, DateTimeOffset.UtcNow,
+            ConversationPurpose.MissionConversation, projectId, Launch)));
 
         private static T Read<T>(string body) =>
             (T)JsonSerializer.Deserialize(body, typeof(T), ConversationContractsJsonContext.Default)!;
 
-        private static HttpResponseMessage Json<T>(T value) =>
-            Raw(JsonSerializer.Serialize(value, typeof(T), ConversationContractsJsonContext.Default));
-
-        private static HttpResponseMessage Raw(string json) => new(HttpStatusCode.OK)
+        private static HttpResponseMessage Json<T>(T value, HttpStatusCode status = HttpStatusCode.OK) => new(status)
         {
-            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            Content = new StringContent(JsonSerializer.Serialize(value, typeof(T), ConversationContractsJsonContext.Default),
+                Encoding.UTF8, "application/json"),
         };
     }
 }
