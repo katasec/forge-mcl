@@ -24,6 +24,10 @@ public record PipelineRunOptions(
     /// <summary>Pause each LLM step for a client response. Mutually exclusive with root tools.</summary>
     public bool ClientInference { get; init; }
 
+    /// <summary>Use tool-free, plain-text DirectExpertRunner calls. Await rendered messages
+    /// and raw results through OnTrace and run model-bearing branches in source order.</summary>
+    public bool RecordModelCalls { get; init; }
+
     /// <summary>Streams each tool-free, non-judge llm step and emits its text as
     /// <see cref="PipelineStepDelta"/> facts through <see cref="OnTrace"/>. Set only by
     /// the durable executor; a streamed step's result is its plain text with status pass. Judges and
