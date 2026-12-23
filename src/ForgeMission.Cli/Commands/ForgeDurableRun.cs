@@ -1,14 +1,11 @@
 using ForgeMission.Application;
 using ForgeMission.Conversations.Contracts;
-using ForgeMission.Core.Resolution;
 using ForgeMission.Cli.Services;
 
 namespace ForgeMission.Cli.Commands;
 
-// forge run: a mission run kept as a cloud conversation in the project. The
-// Conversation Host owns the history; this surface prepares the package and prints. Starting the
-// new conversation (with Hands attached), the one turn and its follow are forge-client's shared
-// path.
+// forge run prepares the project package and prints the result. Forge Client runs one local turn
+// and follows its history in the Conversation Host.
 internal static class ForgeDurableRun
 {
     internal static async Task<int> RunAsync(IHttpClientFactory clients, string projectPath, string selector,
@@ -31,8 +28,7 @@ internal static class ForgeDurableRun
     private static async Task<int> RunTurnAsync(IHttpClientFactory clients, string projectFile, string selector,
         string prompt, IReadOnlyList<string> inputValues, string ociBase, bool verbose, CancellationToken ct)
     {
-        var reviewer = new HostedHandsReviewer();
-        await using var app = ApplicationComposition.CreateWithHandsReview(clients, ct, reviewer.ReviewAsync);
+        await using var app = ApplicationComposition.Create(clients, ct);
         var inputs = RunInputs.Parse(inputValues, Directory.GetCurrentDirectory());
         var package = await app.MissionConversations.PrepareSelectedPackageAsync(
             selector, Directory.GetCurrentDirectory(), ociBase, ct);
@@ -42,7 +38,6 @@ internal static class ForgeDurableRun
         var started = await app.MissionConversations.StartAsync(projectFile, package, report, ct);
         await using var conversation = started.Conversation
             ?? throw new InvalidOperationException(started.Error?.Message ?? "The project could not be opened.");
-        reviewer.Bind(conversation);
 
         var commandId = Guid.NewGuid();
         var turn = inputs.Count == 0

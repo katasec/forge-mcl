@@ -49,6 +49,21 @@ public sealed class RunTranscriptTests
     }
 
     [Fact]
+    public void Model_events_print_hydrated_content_and_keep_expert_and_final_deduplication()
+    {
+        const string messages = """[{"role":"user","text":"question"}]""";
+        var printed = Render(
+            Event(ConversationEventKind.ParticipantMessage, "answer", attempt: 1),
+            Event(ConversationEventKind.ModelRequested, messages, stepOrdinal: 4),
+            Event(ConversationEventKind.ModelResult, "raw reply", stepOrdinal: 4),
+            Event(ConversationEventKind.ModelResult, reason: "model stopped", stepOrdinal: 5),
+            Event(ConversationEventKind.ParticipantMessage, "answer"));
+
+        Assert.Equal($"answer\n\nmodel request [step 4]: {messages}\n" +
+            "model result [step 4]: raw reply\nmodel result [step 5]: model stopped\n", printed);
+    }
+
+    [Fact]
     public void An_error_prints_its_reason_or_else_its_text()
     {
         var printed = Render(
@@ -114,9 +129,9 @@ public sealed class RunTranscriptTests
     }
 
     private static ConversationEvent Event(ConversationEventKind kind, string? text = null, string? reason = null, int? attempt = null,
-        ConversationRunStatus? status = null, MissionToolRequest? request = null, MissionToolOutcome? outcome = null) =>
+        ConversationRunStatus? status = null, MissionToolRequest? request = null, MissionToolOutcome? outcome = null, int? stepOrdinal = null) =>
         new(Guid.NewGuid(), 1, Guid.Empty, null, 0, kind, ConversationParticipant.User, attempt, text, reason,
-            null, status, Sent, request, outcome);
+            null, status, Sent, request, outcome, StepOrdinal: stepOrdinal);
 
     private static MissionToolRequest Tool(string name, string arguments) => new(Guid.NewGuid(), Guid.Empty, Guid.Empty,
         "mission", "agent", "call-1", name, JsonDocument.Parse(arguments).RootElement.Clone());

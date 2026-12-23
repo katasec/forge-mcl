@@ -24,6 +24,12 @@ internal static class RunTranscript
                 output.WriteLine(item.Text);
                 output.WriteLine();
                 return item.Text ?? "";
+            case ConversationEventKind.ModelRequested:
+                output.WriteLine($"model request [step {item.StepOrdinal}]: {item.Text}");
+                break;
+            case ConversationEventKind.ModelResult:
+                output.WriteLine($"model result [step {item.StepOrdinal}]: {item.Reason ?? item.Text}");
+                break;
             case ConversationEventKind.Error:
                 output.WriteLine($"error: {item.Reason ?? item.Text}");
                 break;
@@ -42,7 +48,7 @@ internal static class RunTranscript
         return lastReply;
     }
 
-    /// <summary>The runner sends the mission's final result (a message with no attempt) after the
+    /// <summary>The mission's final result (a message with no attempt) follows the
     /// last step's message; it repeats the reply when its text is the same.</summary>
     private static bool RepeatsLastReply(string? lastReplyText, ConversationEvent item) =>
         item is { Kind: ConversationEventKind.ParticipantMessage, Attempt: null } && (item.Text ?? "") == lastReplyText;

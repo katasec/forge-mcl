@@ -25,6 +25,7 @@ public sealed class ForgeCliHarness : IAsyncDisposable
     /// <summary>The built forge.dll matching this test build's configuration.</summary>
     internal static string ForgeDllPath => ForgeDll.Value;
     private readonly List<HttpStub> stubs = [];
+    private string? subscriptionCliBin;
 
     private ForgeCliHarness(string home, NonForwardingProxy proxy)
     {
@@ -77,7 +78,16 @@ public sealed class ForgeCliHarness : IAsyncDisposable
         File.WriteAllText(Path.Combine(WorkingDirectory, "mission.mcl"), "mission Check(task) = {\n    Writer\n}\n");
         var expert = Path.Combine(WorkingDirectory, "experts", "Writer");
         Directory.CreateDirectory(expert);
-        File.WriteAllText(Path.Combine(expert, "expert.md"), "---\nname: Writer\nkind: llm\ninput: task\noutput: answer\n---\n{{task}}");
+        if (OperatingSystem.IsWindows())
+            File.WriteAllText(Path.Combine(expert, "expert.md"),
+                "---\nname: Writer\nkind: rule\ncheck: word_count >= 1\ninput: task\noutput: answer\n---\nCheck.\n");
+        else
+        {
+            subscriptionCliBin ??= Directory.CreateTempSubdirectory("forge-test-cli-").FullName;
+            TestSubscriptionCli.Install(subscriptionCliBin, "done");
+            File.WriteAllText(Path.Combine(WorkingDirectory, "forge.toml"), TestSubscriptionCli.Profile);
+            File.WriteAllText(Path.Combine(expert, "expert.md"), "---\nname: Writer\nkind: llm\ninput: task\noutput: answer\n---\n{{task}}");
+        }
         return ["run", "./mission.mcl", "hello"];
     }
 
@@ -165,6 +175,8 @@ public sealed class ForgeCliHarness : IAsyncDisposable
         foreach (var stub in stubs) await stub.DisposeAsync();
         await Proxy.DisposeAsync();
         Directory.Delete(Home, recursive: true);
+        if (subscriptionCliBin is not null)
+            Directory.Delete(subscriptionCliBin, recursive: true);
     }
 
     private void IsolateEnvironment(IDictionary<string, string?> environment)
@@ -182,6 +194,8 @@ public sealed class ForgeCliHarness : IAsyncDisposable
         }
         environment["NO_PROXY"] = environment["no_proxy"] = "127.0.0.1,localhost";
         environment["PATH"] = BrowserDirectory(Home) + Path.PathSeparator + environment["PATH"];
+        if (subscriptionCliBin is not null)
+            environment["PATH"] = subscriptionCliBin + Path.PathSeparator + environment["PATH"];
 
         foreach (var (name, value) in Variables) environment[name] = value;
     }
