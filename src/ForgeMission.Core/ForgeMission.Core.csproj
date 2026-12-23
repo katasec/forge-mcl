@@ -1,11 +1,11 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <NoWarn>$(NoWarn);3021</NoWarn>
     <IsPackable>true</IsPackable>
     <PackageId>Katasec.Forge.Mcl.Core</PackageId>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Authors>Katasec</Authors>
     <Description>Provider-neutral Mission Control Language execution, resolution, and reusable capability contracts.</Description>
     <PackageTags>mcl;mission-control-language;execution;runtime;contracts;aot</PackageTags>

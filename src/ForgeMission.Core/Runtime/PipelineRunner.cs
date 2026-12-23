@@ -19,6 +19,7 @@ public sealed class PipelineRunner
 {
     // The runner profile a step uses when it names no `using` profile.
     private const string DefaultProfile = "default";
+    internal const string ParallelStepCancelled = "a parallel step was cancelled";
 
     private readonly IReadOnlyDictionary<string, IExpertRunner> _runners;
     private readonly ExecutionConfig _execution;
@@ -51,8 +52,9 @@ public sealed class PipelineRunner
         CancellationToken ct = default)
     {
         var rootTools = options.RootTools ?? [];
+        if (options.RecordModelCalls) options = WithRecording(options);
         if (rootTools.Count == 0 && !options.ClientInference)
-            return await RunCoreAsync(ast, experts, options, new RunState(), string.Empty, ct);
+            return await RunCoreAsync(ast, experts, options, new RunState { ReportingToken = ct }, string.Empty, ct);
         if (ConflictingTools(options))
             return Failure(options.MissionName, PipelineFailure.UnsupportedTool);
 
@@ -66,6 +68,30 @@ public sealed class PipelineRunner
             PipelineDefinitionFingerprint.Compute(ast, experts, options.MissionName), rootInputs, admittedNames,
             Guid.NewGuid().ToString("N"), ordinal: 0);
         return await RunCoreAsync(ast, experts, options with { Vars = rootInputs }, new RunState(scope), string.Empty, ct);
+    }
+
+    private static PipelineRunOptions WithRecording(PipelineRunOptions options)
+    {
+        if (options.OnTrace is not { } write || options.ClientInference
+            || options.RootTools is { Count: > 0 } || options.StreamLlmDeltas)
+            throw new ArgumentException("Recording requires OnTrace and non-streaming, tool-free model calls.", nameof(options));
+
+        // A cancelled write while the run is live is a fault. Task.WhenAll must surface it
+        // even if another branch cancels its siblings in the same parallel block.
+        async Task RecordAsync(PipelineTraceEvent fact, CancellationToken runToken)
+        {
+            try
+            {
+                await write(fact, runToken);
+                runToken.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException error) when (!runToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException($"Recording step '{fact.StepKey}' was cancelled.", error);
+            }
+        }
+
+        return options with { OnTrace = RecordAsync };
     }
 
     private static bool ConflictingTools(PipelineRunOptions options) =>
@@ -85,7 +111,7 @@ public sealed class PipelineRunner
 
         var root = checkpoint.RootMissionName;
         var admittedNames = DurableMissionInputPolicy.AdmittedNames(ast, experts, root);
-        if (ConflictingTools(observers) || !PipelineContinuationIdentity.IsResumable(
+        if (observers.RecordModelCalls || ConflictingTools(observers) || !PipelineContinuationIdentity.IsResumable(
                 checkpoint, admittedNames, request.Result.CallId, ast, experts, observers.ClientInference))
             return Failure(root, PipelineFailure.InvalidContinuation);
 
@@ -95,7 +121,7 @@ public sealed class PipelineRunner
 
         if (observers.ClientInference && (request.Result.Status != PipelineToolResultStatus.Succeeded
             || string.IsNullOrWhiteSpace(request.Result.Content)))
-            return new MissionResult(root, string.Empty, MissionStatus.Fail, "Client inference did not return a successful, nonblank reply.",
+            return new MissionResult(root, string.Empty, MissionStatus.Fail, ModelInvocationException.NoReply,
                 Failure: PipelineFailure.ClientInferenceFailed);
 
         IList<AITool> tools = observers.ClientInference ? [] : checkpoint.ToolDeclarations.Select(tool => (AITool)new Katasec.AITools.DeclaredTool(
@@ -136,6 +162,7 @@ public sealed class PipelineRunner
         // Root mission first, ending with this one. A top-level call leaves MissionPath null;
         // CreateChildOptions sets it for a sub-mission.
         IReadOnlyList<string> missionPath = options.MissionPath ?? [options.MissionName];
+        if (options.RecordModelCalls) missionPath = Array.AsReadOnly(missionPath.ToArray());
 
         for (var attempt = 1; attempt <= mission.MaxLoops; attempt++)
         {
@@ -294,7 +321,7 @@ public sealed class PipelineRunner
         if (!invocation.Replayed)
             await TraceStepCompletedAsync(step, key, expert, envelope, attempt, ct);
 
-        return new StepOutcome(StepFailReason(step, envelope), null, expert.OutputKeys);
+        return new StepOutcome(StepFailReason(step, envelope), invocation.Halt, expert.OutputKeys);
     }
 
     private async Task<StepOutcome> ExecuteSubMissionStepAsync(
@@ -326,9 +353,8 @@ public sealed class PipelineRunner
         history.Add(step.ExpertName, text);
     }
 
-    // A parallel block runs its branches concurrently on one context snapshot. When the run can
-    // pause and a branch can reach an agent, branches run one at a time in source order instead:
-    // two tool pauses can never be outstanding at once.
+    // A parallel block shares one context snapshot. Pauses and recorded model calls
+    // require source order, including calls reached through a sub-mission.
     private async Task<StepOutcome> ExecuteParallelAsync(
         ParallelElement parallel,
         string key,
@@ -349,8 +375,8 @@ public sealed class PipelineRunner
             return outcome;
         }
 
-        var inOrder = attempt.Run.Scope is { } scope
-            && parallel.Steps.Any(step => CanPause(step, attempt, scope));
+        var inOrder = (attempt.Run.Scope is not null || attempt.Options.RecordModelCalls)
+            && parallel.Steps.Any(step => RequiresSourceOrder(step, attempt));
         var results = inOrder
             ? await RunBranchesInOrderAsync(branches, Branch)
             : await RunBranchesConcurrentlyAsync(branches, Branch, ct);
@@ -370,16 +396,17 @@ public sealed class PipelineRunner
             context[result.NamedKey] = result.Output;
 
         var failReason = results.Select(result => result.FailReason).FirstOrDefault(reason => reason is not null)
-            ?? (results.Count < branchCount ? "a parallel step was cancelled" : null);
+            ?? (results.Count < branchCount ? ParallelStepCancelled : null);
         return new StepOutcome(failReason, null);
     }
 
-    private static bool CanPause(Step step, MissionAttempt attempt, PauseScope scope)
+    private static bool RequiresSourceOrder(Step step, MissionAttempt attempt)
     {
-        bool Pausable(Step candidate) => attempt.Experts.TryGetValue(candidate.ExpertName, out var expert) && scope.CanPause(expert);
+        bool Ordered(Step candidate) => attempt.Experts.TryGetValue(candidate.ExpertName, out var expert)
+            && (attempt.Options.RecordModelCalls ? expert.Kind == ExpertKinds.Llm : attempt.Run.Scope!.CanPause(expert));
         return attempt.Ast.FindMission(step.ExpertName) is not null
-            ? DurableMissionInputPolicy.ReachableSteps(attempt.Ast, step.ExpertName).Any(Pausable)
-            : Pausable(step);
+            ? DurableMissionInputPolicy.ReachableSteps(attempt.Ast, step.ExpertName).Any(Ordered)
+            : Ordered(step);
     }
 
     private static async Task<IReadOnlyList<BranchOutcome>> RunBranchesInOrderAsync(
@@ -447,7 +474,7 @@ public sealed class PipelineRunner
         if (!invocation.Replayed)
             await TraceStepCompletedAsync(step, key, expert, envelope, attempt, ct);
 
-        return new BranchOutcome(StepFailReason(step, envelope), namedKey, envelope.Text, null);
+        return new BranchOutcome(StepFailReason(step, envelope), namedKey, envelope.Text, invocation.Halt);
     }
 
     // Sub-mission: the step name matches a declared mission, so recurse under the step's key with
@@ -476,7 +503,7 @@ public sealed class PipelineRunner
     }
 
     // Builds a child mission's options for RunSubMissionAsync.
-    // Deliberately inherits only the trace sink, delta streaming and the execution workspace, so a
+    // Deliberately inherits only tracing, model mode and the execution workspace, so a
     // sub-mission runs isolated under its own path (e.g. [Janus, Negotiate] and [Janus, Implement]
     // stay distinct). Root tools are not options state: they reach a child through the run's
     // pause scope.
@@ -492,6 +519,7 @@ public sealed class PipelineRunner
             MissionPath: [.. parentPath, childMissionName])
         {
             StreamLlmDeltas = parent.StreamLlmDeltas,
+            RecordModelCalls = parent.RecordModelCalls,
             ExecutionWorkspace = parent.ExecutionWorkspace,
         };
 
@@ -511,6 +539,17 @@ public sealed class PipelineRunner
     private static string? FailReason(Step step, bool failed, string? reason, string fallback)
         => failed ? $"[{step.ExpertName}] {reason ?? fallback}" : null;
 
+    // Only an acknowledged start can identify the following model facts.
+    private static async Task<PipelineStepStarted?> TraceStepStartedAsync(
+        Step step, string key, ExpertDefinition expert, MissionAttempt attempt, CancellationToken ct)
+    {
+        if (attempt.Options.OnTrace is not { } onStarted) return null;
+        var started = new PipelineStepStarted(attempt.Options.MissionName, attempt.MissionPath, step.ExpertName,
+            expert.Kind, attempt.Number) { StepKey = key };
+        await onStarted(started, attempt.ReportingToken(ct));
+        return attempt.Options.RecordModelCalls && expert.Kind == ExpertKinds.Llm ? started : null;
+    }
+
     private static async Task TraceStepCompletedAsync(
         Step step,
         string key,
@@ -520,7 +559,8 @@ public sealed class PipelineRunner
         CancellationToken ct)
     {
         if (attempt.Options.OnTrace is { } onCompleted)
-            await onCompleted(new PipelineStepCompleted(attempt.Options.MissionName, attempt.MissionPath, step.ExpertName, expert.Kind, attempt.Number, envelope) { StepKey = key }, ct);
+            await onCompleted(new PipelineStepCompleted(attempt.Options.MissionName, attempt.MissionPath, step.ExpertName,
+                expert.Kind, attempt.Number, envelope) { StepKey = key }, attempt.ReportingToken(ct));
     }
 
     // ------------------------------------------------------------------
@@ -548,8 +588,7 @@ public sealed class PipelineRunner
         var client = run.Scope is { ClientInference: true } && expert.Kind == ExpertKinds.Llm;
         var runner = client ? null : RunnerFor(expert, step, attempt.Options, key, attempt.Number);
         var reply = run.InferenceReplyFor(key);
-        if (reply is null && attempt.Options.OnTrace is { } onStarted)
-            await onStarted(new PipelineStepStarted(attempt.Options.MissionName, attempt.MissionPath, step.ExpertName, expert.Kind, attempt.Number) { StepKey = key }, ct);
+        var recorded = reply is null ? await TraceStepStartedAsync(step, key, expert, attempt, ct) : null;
 
         var before = new Dictionary<string, object>(context, StringComparer.Ordinal);
         StepEnvelope envelope;
@@ -557,18 +596,24 @@ public sealed class PipelineRunner
         {
             ct.ThrowIfCancellationRequested();
             if (reply is null) return RequestInference(expert, before, inputs);
-            envelope = expert.IsJudge ? JudgeVerdict.Parse(reply) : new StepEnvelope(reply);
+            envelope = new StepEnvelope(reply);
         }
         else
         {
             var turn = run.ResumeTurnFor(key);
             object? responseMessages;
             (envelope, responseMessages) = await RunWithInputsAsync(
-                runner, step, key, expert, context, inputs, before, turn, attempt, inParallel, ct);
+                runner, step, key, expert, context, inputs, before, turn, attempt, recorded, inParallel, ct);
             if (TakeRootCalls(run, expert, context) is { } calls)
                 return new StepInvocation(envelope, Replayed: false, calls, NormalizeToolTurn(turn, responseMessages, calls));
         }
 
+        // A failed model call stops the run. A rejected verdict is a step failure that can loop.
+        if (recorded is not null && envelope.Status == StepEnvelope.Fail)
+            return new StepInvocation(envelope, false, null, [], new MissionResult(attempt.MissionPath[0], "",
+                MissionStatus.Fail, envelope.Reason, attempt.Number, PipelineFailure.ClientInferenceFailed));
+        if ((client || recorded is not null) && expert.IsJudge)
+            envelope = JudgeVerdict.Parse(envelope.Text);
         envelope = ExpertFields.Publish(expert, envelope, context);
         var outputs = envelope.Status == StepEnvelope.Fail ? null : expert.OutputKeys;
         run.Record(new PipelineStepLogEntry(key, envelope.Text, envelope.Status, envelope.Reason, StepWrites(before, context, outputs)));
@@ -579,11 +624,7 @@ public sealed class PipelineRunner
         IReadOnlyDictionary<string, object> inputs)
     {
         ApplyInputs(snapshot, inputs);
-        var messages = DirectExpertRunner.BuildMessages(expert, snapshot)
-            .Select(message => new ClientMessage(message.Role.Value, message.Text)).ToArray();
-        if (expert.IsJudge)
-            messages[0] = messages[0] with { Text = messages[0].Text + "\nReturn only a JSON verdict matching this schema:\n"
-                + DirectExpertRunner.StepEnvelopeSchemaJson };
+        var messages = DirectExpertRunner.CopyText(DirectExpertRunner.BuildTextMessages(expert, snapshot));
         var arguments = new Dictionary<string, object?>
         {
             ["messages"] = JsonSerializer.SerializeToElement(messages, PipelineContinuationJsonContext.Default.ClientMessageArray),
@@ -614,13 +655,28 @@ public sealed class PipelineRunner
     private static async Task<(StepEnvelope Envelope, object? ResponseMessages)> RunWithInputsAsync(
         IExpertRunner runner, Step step, string key, ExpertDefinition expert, Dictionary<string, object> context,
         IReadOnlyDictionary<string, object> inputs, IReadOnlyDictionary<string, object> before,
-        IReadOnlyList<ChatMessage>? turn, MissionAttempt attempt, bool inParallel, CancellationToken ct)
+        IReadOnlyList<ChatMessage>? turn, MissionAttempt attempt, PipelineStepStarted? recorded, bool inParallel, CancellationToken ct)
     {
         ApplyInputs(context, inputs);
         AttachTools(expert, context, attempt.Run, turn);
         try
         {
+            if (attempt.Options.RecordModelCalls) ct.ThrowIfCancellationRequested();
+            if (recorded is not null)
+            {
+                var direct = runner as DirectExpertRunner
+                    ?? throw new InvalidOperationException("Recorded model calls require DirectExpertRunner.");
+                return (await direct.RunRecordedAsync(expert, context, recorded, attempt.Options.OnTrace!,
+                    attempt.Run.ReportingToken, ct), null);
+            }
             return await RunExpertAsync(runner, step, key, expert, context, attempt, inParallel, ct);
+        }
+        catch (OperationCanceledException) when (attempt.Options.RecordModelCalls && ct.IsCancellationRequested
+            && !attempt.Run.ReportingToken.IsCancellationRequested)
+        {
+            var cancelled = new StepEnvelope("", StepEnvelope.Fail, ParallelStepCancelled);
+            await TraceStepCompletedAsync(step, key, expert, cancelled, attempt, ct);
+            throw;
         }
         finally
         {
@@ -893,7 +949,11 @@ public sealed class PipelineRunner
         PipelineRunOptions Options,
         RunState Run,
         IReadOnlyList<string> MissionPath,
-        int Number);
+        int Number)
+    {
+        public CancellationToken ReportingToken(CancellationToken branchToken) =>
+            Options.RecordModelCalls ? Run.ReportingToken : branchToken;
+    }
 
     private sealed record StepInputScope(
         IReadOnlyDictionary<string, object> Named, IReadOnlyList<KeyValuePair<string, string>>? PipeFields = null);
@@ -909,7 +969,8 @@ public sealed class PipelineRunner
         StepEnvelope Envelope,
         bool Replayed,
         IReadOnlyList<FunctionCallContent>? RootCalls,
-        IReadOnlyList<ChatMessage> Turn);
+        IReadOnlyList<ChatMessage> Turn,
+        MissionResult? Halt = null);
 
     /// <summary>
     /// One root run's shared state: the log of completed steps and, on a resume, the paused step
@@ -926,6 +987,8 @@ public sealed class PipelineRunner
         private readonly string? _inferenceReply;
 
         public RunState(PauseScope? scope = null) => Scope = scope;
+
+        public CancellationToken ReportingToken { get; init; }
 
         public RunState(PauseScope scope, PipelineContinuationCheckpoint checkpoint, PipelineToolResult result)
             : this(scope)

@@ -28,8 +28,7 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
         if (ApplyToolMode(options, context))
             options.ResponseFormat = null;
 
-        var response = await chatClient.GetResponseAsync(messages, options, cancellationToken: ct);
-        ThrowIfProviderError(response.Messages.SelectMany(message => message.Contents));
+        var response = await GetResponseAsync(messages, options, ct);
 
         // The model called a tool: hand the calls back through the bag — the pipeline returns them
         // to the client (which executes) instead of running any further steps.
@@ -46,6 +45,46 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
         return expert.IsJudge
             ? JudgeVerdict.Parse(response.Text)
             : ParseStep(response.Text) with { Status = StepEnvelope.Pass, Reason = null };
+    }
+
+    // Only the provider call can produce a model failure. Sink exceptions must reach the
+    // caller unchanged, and the pipeline interprets the text only after its receipt.
+    internal async Task<StepEnvelope> RunRecordedAsync(
+        ExpertDefinition expert, Dictionary<string, object> context, PipelineStepStarted step,
+        Func<PipelineTraceEvent, CancellationToken, Task> report, CancellationToken reportingToken, CancellationToken ct)
+    {
+        var messages = BuildTextMessages(expert, context);
+        await report(new PipelineModelRequested(step, Array.AsReadOnly(CopyText(messages))), reportingToken);
+
+        string text;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            text = (await GetResponseAsync(messages, null, ct)).Text;
+            if (string.IsNullOrWhiteSpace(text))
+                throw new ModelInvocationException(ModelInvocationException.NoReply);
+        }
+        catch (Exception ex)
+        {
+            reportingToken.ThrowIfCancellationRequested();
+            var reason = ct.IsCancellationRequested ? PipelineRunner.ParallelStepCancelled
+                : ex is ModelInvocationException ? ex.Message : ModelInvocationException.ProviderFailed;
+            await report(new PipelineModelFailed(step, reason), reportingToken);
+            ct.ThrowIfCancellationRequested();
+            return new StepEnvelope("", StepEnvelope.Fail, reason);
+        }
+
+        await report(new PipelineModelSucceeded(step, text), reportingToken);
+        ct.ThrowIfCancellationRequested();
+        return new StepEnvelope(text);
+    }
+
+    private async Task<ChatResponse> GetResponseAsync(
+        List<ChatMessage> messages, ChatOptions? options, CancellationToken ct)
+    {
+        var response = await chatClient.GetResponseAsync(messages, options, cancellationToken: ct);
+        ThrowIfProviderError(response.Messages.SelectMany(message => message.Contents));
+        return response;
     }
 
     // A non-judge reply is its output; non-JSON falls back to the raw text.
@@ -96,7 +135,7 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
     {
         if (contents.OfType<ErrorContent>().FirstOrDefault() is not { } error) return;
         throw new InvalidOperationException(string.IsNullOrEmpty(error.Message)
-            ? "The model provider returned a failed response." : error.Message);
+            ? ModelInvocationException.ProviderFailed : error.Message);
     }
 
     // Calls and complete messages come from the same response, preserving protected reasoning.
@@ -118,7 +157,20 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
             messages.AddRange(turnMessages);
     }
 
-    internal static List<ChatMessage> BuildMessages(
+    internal static List<ChatMessage> BuildTextMessages(
+        ExpertDefinition expert, Dictionary<string, object> context)
+    {
+        var messages = BuildMessages(expert, context);
+        if (expert.IsJudge)
+            messages[0] = new ChatMessage(ChatRole.System, messages[0].Text
+                + "\nReturn only a JSON verdict matching this schema:\n" + StepEnvelopeSchemaJson);
+        return messages;
+    }
+
+    internal static ClientMessage[] CopyText(List<ChatMessage> messages) =>
+        messages.Select(message => new ClientMessage(message.Role.Value, message.Text)).ToArray();
+
+    private static List<ChatMessage> BuildMessages(
         ExpertDefinition expert,
         Dictionary<string, object> context)
     {
