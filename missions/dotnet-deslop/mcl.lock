@@ -3,16 +3,16 @@ experts:
   CodeStyleReview:
     source: experts
     path: experts/CodeStyleReview/expert.md
-    hash: b6e06da7997bad9768fbe108188afd00d4c6f4046bbb8e672f23e8e05428efd4
+    hash: 351cbd1a63e42aec408e91545153a578d16987c318404c0a2a7206f235cc4616
   CSharpIdiom:
     source: experts
     path: experts/CSharpIdiom/expert.md
-    hash: defa3b05b65b0a5ce657f9e34c44c82a050778e40f9a8f319c3d856659bfab6e
+    hash: f2f8bdc6450271978f5ef38e0ee71391c532a433c3a0fb6d519f17da25580e4a
   OwnershipReview:
     source: experts
     path: experts/OwnershipReview/expert.md
-    hash: be8dad3905da9e31ff9d7eac6417c622e3eef6a10941297369b9b3ba6c636a40
+    hash: e5e0110f097cba65a57444adfe88b1c0120dd05cb5169d2cdbe1d32b1a86b40b
   StructureBacklog:
     source: experts
     path: experts/StructureBacklog/expert.md
-    hash: 4f5de64f9a5d345455ce0b23067ac8ad6fbbcd7e47df4791a2ac77ccf7f8a1bb
+    hash: 99a9a3de6604df3604ebadcf53f72361df0dbf48dd3a122013ada72a02b9dfaa
