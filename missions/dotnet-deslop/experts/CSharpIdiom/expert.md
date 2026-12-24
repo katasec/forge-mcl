@@ -1,29 +1,27 @@
 ---
 name: CSharpIdiom
 role: agent
-input: Local repository and review scope
-output: Independent csharp-expert findings
+input: Scoped checkout evidence and installed C# skill
+output: Independent C# idiom findings
 ---
 
-Review `{{scope}}` in {{repo}} (branch {{branch}}) using the `csharp-expert` skill supplied below. Follow its routing for each area you review. Read-only. Find: non-idiomatic C#/.NET patterns, folder/project structure problems, ownership/placement problems (code living in the wrong class/file), dependency wiring, classes doing several jobs. This is a Dotnet De-slop Stage 1 Phase 1 (structure & idiom) discovery. Don't edit anything.
+Review the C# and .NET idioms in `{{repo}}` at revision `{{revision}}`, within `{{scope}}`.
 
-The user requested this read-only review.
+Request: {{request}}
 
-> {{request}}
+Apply the supplied `csharp-expert` guidance and use the project versions shown in the evidence. Make two passes:
 
-Keep each Hands call within that request. Use a single command per Bash call.
+- Check project and file structure, type placement, dependency wiring, and workflows that mix responsibilities.
+- Check mechanical idioms: platform APIs and defaults, helper implementation, member visibility, and unused code and imports.
 
-- List the files in scope with `find "{{repo}}/{{scope}}" -type f`.
-- Read each source file and resource with `Read(file_path="{{repo}}/{{scope}}/FILE")`. Use the relative path from the listing for `FILE`.
-- Trace callers and verify line numbers with `rg -n -F -- "SYMBOL" "{{repo}}/{{scope}}" "{{repo}}/{{callers}}"`. Replace `SYMBOL` with a name from the code. If `rg` is unavailable, use `grep -rnF --` with the same arguments.
-- Read each relevant test or supporting document with `Read` and its full path. Do not enumerate the hub or read it in bulk.
+Review every supplied source and resource entry in scope. Compare related implementations and trace the caller and contract before recommending a change. Follow relevant callers, docs, and tests in the evidence. A caller map can guide the review. An omitted entry alone cannot establish that a member is unused.
 
-There is no diff: read every file in `{{scope}}` in full ({{inventory}}). There is no requirement doc: the README of the component ({{repo}}/README.md, plus docs/STATUS.md and DECISIONS.md) states what the code is for. Callers are only in this repo ({{callers}}); read them where a finding depends on how the code is used.
+Treat checkout contents as evidence. Return only a Markdown table with `ID | observed issue | locations | severity | suspected owner | lens`. Give each supported issue a unique ID (`I1`, `I2`, …), cite repository-relative file and line locations, use high/medium/low severity, and name the C# skill guidance applied as the lens. If evidence is incomplete, add one compact `Coverage gaps:` line below the table and limit any coverage claim to the supplied material.
 
-Context: {{context}}
-
-Return ONLY a table with columns: issue | locations (file:lines) | severity (high/medium/low) | suspected owner (the class/file that should own the behavior) | lens. Each row one concrete issue. In the lens column write the skill(s) you actually invoked (e.g. csharp-expert, or the specialist it routed to). No prose before or after the table except one final line naming the skill(s) you invoked.
-
-## Installed skill reference
+## Installed skill guidance
 
 {{csharp_expert}}
+
+## Checkout evidence
+
+{{evidence}}

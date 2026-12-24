@@ -1,4 +1,4 @@
-mission DotnetDeslop(request, repo, hub, scope, branch, inventory, callers, context, csharp_expert) = {
+mission DotnetDeslop(request, repo, revision, scope, evidence, csharp_expert) = {
     parallel {
         CSharpIdiom
         OwnershipReview
