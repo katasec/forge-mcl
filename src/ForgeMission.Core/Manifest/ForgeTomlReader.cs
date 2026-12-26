@@ -165,8 +165,15 @@ public static class ForgeTomlReader
             var knownProviders = new[] { "openai", "anthropic", "azure", "ollama", "xai", "cli" };
             if (!knownProviders.Contains(rows["provider"]))
                 throw new ForgeTomlException($"[providers.{name}] provider \"{rows["provider"]}\" is not recognised. Known providers: {string.Join(", ", knownProviders)}", path);
-            var profile = new ProviderProfile { Provider = rows["provider"], Model = rows["model"], Cli = rows.GetValueOrDefault("cli"),
-                ApiKey = rows.GetValueOrDefault("apiKey"), Endpoint = rows.GetValueOrDefault("endpoint") };
+            var profile = new ProviderProfile
+            {
+                Provider = rows["provider"],
+                Model = rows["model"],
+                Cli = rows.GetValueOrDefault("cli"),
+                Effort = rows.GetValueOrDefault("effort"),
+                ApiKey = rows.GetValueOrDefault("apiKey"),
+                Endpoint = rows.GetValueOrDefault("endpoint"),
+            };
             if (profile.CliError is { } error)
                 throw new ForgeTomlException($"[providers.{name}] {error}", path);
             providers[name] = profile;
@@ -177,7 +184,7 @@ public static class ForgeTomlReader
     private static Dictionary<string, string> ResolveProviderFields(ProviderSection section, bool distributionOnly, string path)
     {
         var isCli = section.HasCliSelector;
-        string[] allowed = isCli ? ["provider", "model", "cli"] : ["provider", "model", "apiKey", "endpoint"];
+        string[] allowed = isCli ? ["provider", "model", "cli", "effort"] : ["provider", "model", "apiKey", "endpoint"];
         var rows = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, raw, line) in section.Fields)
         {

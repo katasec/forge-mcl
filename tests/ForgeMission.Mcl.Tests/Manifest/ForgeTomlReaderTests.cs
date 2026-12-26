@@ -107,9 +107,52 @@ public class ForgeTomlReaderTests : IDisposable
             Assert.Equal("cli", profile.Provider);
             Assert.Equal(cli, profile.Cli);
             Assert.Equal(model, profile.Model);
+            Assert.Null(profile.Effort);
             Assert.Null(profile.ApiKey);
             Assert.Null(profile.Endpoint);
         }
+    }
+
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("codex")]
+    public void Both_readers_preserve_unfamiliar_CLI_effort(string cli)
+    {
+        const string effort = " future-level --verbose ";
+        var path = WriteTempManifest($"""
+            [providers.default]
+            effort = "{effort}"
+            model = "model"
+            provider = "cli"
+            cli = "{cli}"
+            """);
+
+        Assert.Equal(effort, ForgeTomlReader.TryRead(path)!.Providers["default"].Effort);
+        Assert.Equal(effort, ForgeTomlReader.TryReadDistribution(path)!.Providers["default"].Effort);
+    }
+
+    [Theory]
+    [InlineData("codex", "\"\"", "effort must be nonblank")]
+    [InlineData("codex", "\"  \"", "effort must be nonblank")]
+    [InlineData("codex", "\"not\tallowed\"", "no control characters")]
+    [InlineData("codex", "\"multiple\nlines\"", "expected key = value")]
+    [InlineData("codex", "env(\"FORGE_EFFORT\", \"high\")", "field \"effort\" must be literal")]
+    [InlineData("codex", "42", "field \"effort\" must be literal")]
+    [InlineData("codex", "\"one\"\neffort = \"two\"", "duplicate CLI field \"effort\"")]
+    [InlineData("claude", "\"not\tallowed\"", "no control characters")]
+    public void Both_readers_reject_invalid_effort_fields(string cli, string value, string expectedError)
+    {
+        var path = WriteTempManifest($"""
+            [providers.default]
+            provider = "cli"
+            model = "model"
+            cli = "{cli}"
+            effort = {value}
+            """);
+
+        var error = Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryRead(path));
+        Assert.Contains(expectedError, error.Message);
+        Assert.Equal(error.Message, Assert.Throws<ForgeTomlException>(() => ForgeTomlReader.TryReadDistribution(path)).Message);
     }
 
     [Theory]
