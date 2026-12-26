@@ -267,6 +267,64 @@ public class DurableMissionPackageValidatorTests
     }
 
     [Fact]
+    public void Construction_preserves_Codex_effort_locally_and_keeps_the_existing_hash_and_JSON()
+    {
+        const string effort = " future level ";
+        var original = RootPackage();
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["default"] = new() { Provider = "cli", Cli = "codex", Model = "model", Effort = effort },
+        };
+        var withoutEffort = Rehash(original with { Assets = [], Selection = new("codex-cli", "model") });
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out var package, out var reason), reason);
+        Assert.Equal(effort, package!.Selection!.Effort);
+        Assert.Equal(withoutEffort.PackageHash, package.PackageHash);
+        Assert.True(DurableMissionPackageValidator.TryValidate(package, out var validated, out reason), reason);
+        Assert.Equal(effort, validated!.Input.Selection!.Effort);
+
+        var (json, restored) = RoundTrip(package);
+        Assert.Equal(RoundTrip(withoutEffort).Json, json);
+        Assert.Equal(withoutEffort.Selection, restored.Selection);
+        AssertSameHashAndValid(withoutEffort, restored);
+    }
+
+    [Theory]
+    [InlineData("cli", "codex", "")]
+    [InlineData("cli", "codex", "  ")]
+    [InlineData("cli", "codex", "invalid\nvalue")]
+    [InlineData("cli", "claude", "high")]
+    [InlineData("anthropic", null, "high")]
+    public void Construction_rejects_invalid_effort_without_the_TOML_reader(string provider, string? cli, string effort)
+    {
+        var original = RootPackage();
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["default"] = new() { Provider = provider, Cli = cli, Model = "model", Effort = effort },
+        };
+
+        Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out _, out var reason));
+        Assert.Contains("effort", reason);
+    }
+
+    [Theory]
+    [InlineData("codex-cli", "")]
+    [InlineData("codex-cli", "  ")]
+    [InlineData("codex-cli", "invalid\0value")]
+    [InlineData("claude-cli", "high")]
+    [InlineData("anthropic", "high")]
+    public void Validation_rejects_invalid_effort_on_an_existing_selection(string provider, string effort)
+    {
+        var original = Rehash(RootPackage() with { Selection = new(provider, "model") });
+        var package = original with { Selection = original.Selection! with { Effort = effort } };
+
+        Assert.False(DurableMissionPackageValidator.TryValidate(package, out _, out var reason));
+        Assert.Contains("shape", reason);
+    }
+
+    [Fact]
     public void Construction_without_a_reachable_declaration_retains_the_original_hash()
     {
         var original = RootPackage();

@@ -119,7 +119,7 @@ public static class DurableMissionPackageValidator
             throw new InvalidOperationException(error);
         if (DurableModelSelection.IsClientProvider(profile.Provider))
             throw new InvalidOperationException("A CLI profile must specify provider = \"cli\" and a cli field.");
-        return new(profile.Provider == "cli" ? profile.Cli + "-cli" : profile.Provider, profile.Model);
+        return new(profile.Provider == "cli" ? profile.Cli + "-cli" : profile.Provider, profile.Model) { Effort = profile.Effort };
     }
 
     public static bool TryValidateInputNames(ValidatedDurableMissionPackage package,
@@ -207,10 +207,16 @@ public static class DurableMissionPackageValidator
         && (package.Selection is not { } selection || ValidSelection(selection))
         && MinimumContentBytes(package) <= MaxPackageUtf8Bytes;
 
-    private static bool ValidSelection(DurableModelSelection selection) =>
-        DurableModelSelection.IsClientProvider(selection.Provider)
+    private static bool ValidSelection(DurableModelSelection selection)
+    {
+        if (selection.Effort is { } effort
+            && (selection.Provider != ProviderProfile.Codex + "-cli" || !ProviderProfile.ValidCliEffort(effort)))
+            return false;
+
+        return DurableModelSelection.IsClientProvider(selection.Provider)
             ? ProviderProfile.ValidCliModel(selection.Model)
             : selection.Provider != "cli" && ValidModelToken(selection.Provider) && ValidModelToken(selection.Model);
+    }
 
     private static bool ValidModelToken(string? token) => !string.IsNullOrEmpty(token)
         && !token.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
@@ -348,6 +354,9 @@ public sealed record DurableMissionPackageInput(int FormatVersion, string Packag
 
 public sealed record DurableModelSelection(string Provider, string Model)
 {
+    [JsonIgnore]
+    public string? Effort { get; init; }
+
     public static bool IsClientProvider(string? provider) =>
         provider is ProviderProfile.Claude + "-cli" or ProviderProfile.Codex + "-cli";
 }

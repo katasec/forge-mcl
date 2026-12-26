@@ -37,6 +37,7 @@ public sealed class ProviderProfile
     public string Provider  { get; init; } = "";
     public string Model     { get; init; } = "";
     public string? Cli      { get; init; }
+    public string? Effort   { get; init; }
     public string? ApiKey   { get; init; }
     public string? Endpoint { get; init; }
 
@@ -48,6 +49,8 @@ public sealed class ProviderProfile
         "cli" when Cli is not (Claude or Codex) => "cli must be either claude or codex",
         "cli" when ApiKey is not null || Endpoint is not null => "CLI profiles cannot specify apiKey or endpoint",
         "cli" when !ValidCliModel(Model) => "invalid CLI model identifier",
+        _ when Effort is not null && (Provider != "cli" || Cli != Codex) => "the effort field requires provider = \"cli\" and cli = \"codex\"",
+        "cli" when !ValidCliEffort(Effort) => "effort must be nonblank and contain no control characters",
         "cli" => null,
         _ when Cli is not null => "the cli field requires provider = \"cli\"",
         _ => null,
@@ -56,6 +59,9 @@ public sealed class ProviderProfile
     internal static bool ValidCliModel(string? model) => model is { Length: > 0 and <= 128 }
         && char.IsAsciiLetterOrDigit(model[0])
         && model.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+
+    internal static bool ValidCliEffort(string? effort) => effort is null
+        || (!string.IsNullOrWhiteSpace(effort) && !effort.Any(char.IsControl));
 }
 
 public sealed class CapabilityConfig
