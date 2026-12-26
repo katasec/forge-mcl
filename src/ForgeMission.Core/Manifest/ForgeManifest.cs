@@ -49,10 +49,10 @@ public sealed class ProviderProfile
         "cli" when Cli is not (Claude or Codex) => "cli must be either claude or codex",
         "cli" when ApiKey is not null || Endpoint is not null => "CLI profiles cannot specify apiKey or endpoint",
         "cli" when !ValidCliModel(Model) => "invalid CLI model identifier",
-        _ when Effort is not null && (Provider != "cli" || Cli != Codex) => "the effort field requires provider = \"cli\" and cli = \"codex\"",
         "cli" when !ValidCliEffort(Effort) => "effort must be nonblank and contain no control characters",
         "cli" => null,
         _ when Cli is not null => "the cli field requires provider = \"cli\"",
+        _ when Effort is not null => "the effort field requires provider = \"cli\"",
         _ => null,
     };
 

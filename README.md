@@ -49,8 +49,8 @@ cli = "codex"
 model = "gpt-6.3-astra"
 ```
 
-Codex profiles can include `effort = "high"` in `forge.toml`. Codex determines which values it
-supports and chooses its own default when `effort` is omitted.
+Claude Code and Codex profiles can include `effort = "high"` in `forge.toml`. The selected CLI
+determines which values it supports and chooses its own default when `effort` is omitted.
 
 Run the same `forge run` command. Supply evidence as named inputs. The local CLI sends prompts
 to its provider under your account's subscription and overage settings. Forge records the model

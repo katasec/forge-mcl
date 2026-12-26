@@ -266,16 +266,18 @@ public class DurableMissionPackageValidatorTests
         Assert.Contains("hash", reason);
     }
 
-    [Fact]
-    public void Construction_preserves_Codex_effort_locally_and_keeps_the_existing_hash_and_JSON()
+    [Theory]
+    [InlineData("claude", "claude-cli")]
+    [InlineData("codex", "codex-cli")]
+    public void Construction_preserves_CLI_effort_locally_and_keeps_the_existing_hash_and_JSON(string cli, string provider)
     {
         const string effort = " future level ";
         var original = RootPackage();
         var profiles = new Dictionary<string, ProviderProfile>
         {
-            ["default"] = new() { Provider = "cli", Cli = "codex", Model = "model", Effort = effort },
+            ["default"] = new() { Provider = "cli", Cli = cli, Model = "model", Effort = effort },
         };
-        var withoutEffort = Rehash(original with { Assets = [], Selection = new("codex-cli", "model") });
+        var withoutEffort = Rehash(original with { Assets = [], Selection = new(provider, "model") });
 
         Assert.True(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
             out var package, out var reason), reason);
@@ -294,7 +296,7 @@ public class DurableMissionPackageValidatorTests
     [InlineData("cli", "codex", "")]
     [InlineData("cli", "codex", "  ")]
     [InlineData("cli", "codex", "invalid\nvalue")]
-    [InlineData("cli", "claude", "high")]
+    [InlineData("cli", "claude", "invalid\nvalue")]
     [InlineData("anthropic", null, "high")]
     public void Construction_rejects_invalid_effort_without_the_TOML_reader(string provider, string? cli, string effort)
     {
@@ -313,7 +315,7 @@ public class DurableMissionPackageValidatorTests
     [InlineData("codex-cli", "")]
     [InlineData("codex-cli", "  ")]
     [InlineData("codex-cli", "invalid\0value")]
-    [InlineData("claude-cli", "high")]
+    [InlineData("claude-cli", "invalid\0value")]
     [InlineData("anthropic", "high")]
     public void Validation_rejects_invalid_effort_on_an_existing_selection(string provider, string effort)
     {

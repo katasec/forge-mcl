@@ -113,8 +113,10 @@ public class ForgeTomlReaderTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Both_readers_preserve_unfamiliar_Codex_effort()
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("codex")]
+    public void Both_readers_preserve_unfamiliar_CLI_effort(string cli)
     {
         const string effort = " future-level --verbose ";
         var path = WriteTempManifest($"""
@@ -122,7 +124,7 @@ public class ForgeTomlReaderTests : IDisposable
             effort = "{effort}"
             model = "model"
             provider = "cli"
-            cli = "codex"
+            cli = "{cli}"
             """);
 
         Assert.Equal(effort, ForgeTomlReader.TryRead(path)!.Providers["default"].Effort);
@@ -137,7 +139,7 @@ public class ForgeTomlReaderTests : IDisposable
     [InlineData("codex", "env(\"FORGE_EFFORT\", \"high\")", "field \"effort\" must be literal")]
     [InlineData("codex", "42", "field \"effort\" must be literal")]
     [InlineData("codex", "\"one\"\neffort = \"two\"", "duplicate CLI field \"effort\"")]
-    [InlineData("claude", "\"high\"", "effort field requires provider = \"cli\" and cli = \"codex\"")]
+    [InlineData("claude", "\"not\tallowed\"", "no control characters")]
     public void Both_readers_reject_invalid_effort_fields(string cli, string value, string expectedError)
     {
         var path = WriteTempManifest($"""
