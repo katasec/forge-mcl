@@ -29,6 +29,7 @@ public class DurableMissionPackageValidatorTests
         AssertSameHashAndValid(original, restored);
         Assert.DoesNotContain("\"assets\"", json);
         Assert.DoesNotContain("\"selection\"", json);
+        Assert.DoesNotContain("\"providerSelections\"", json);
         Assert.Null(restored.Assets);
         var explicitNull = JsonSerializer.Deserialize(json[..^1] + ",\"assets\":null}", PackageTestJsonContext.Default.DurableMissionPackageInput)!;
         Assert.Equal(original.PackageHash, DurableMissionPackageValidator.ComputeHash(explicitNull));
@@ -58,8 +59,10 @@ public class DurableMissionPackageValidatorTests
         var source = "let mode = \"text\"\nmission Root = { Child }\nmission Child = { Reader }";
         Assert.True(DurableMissionPackageValidator.TryCreate(source, [reader, unused], [], out var package, out var reason), reason);
         Assert.Equal("", package!.RootInputName);
+        Assert.Equal(DurableMissionPackageValidator.LegacyFormatVersion, package.FormatVersion);
         Assert.True(DurableMissionPackageValidator.TryValidate(package, out var validated, out reason), reason);
         Assert.Equal(["mode", "source_file", "token_count"], validated!.AdmittedInputNames);
+        Assert.Empty(validated.SelectedProviders);
         Assert.True(DurableMissionPackageValidator.TryValidateInputNames(validated, ["mode", "source_file"], out reason), reason);
         Assert.False(DurableMissionPackageValidator.TryValidateInputNames(validated, ["unused"], out _));
         Assert.False(DurableMissionPackageValidator.TryValidateInputNames(validated, ["mode", "mode"], out _));
@@ -193,6 +196,7 @@ public class DurableMissionPackageValidatorTests
 
         Assert.True(DurableMissionPackageValidator.TryValidate(package, out var validated, out var reason), reason);
         Assert.Equal(["anthropic", "default"], validated!.ProviderProfileNames);
+        Assert.Empty(validated.SelectedProviders);
     }
 
     [Theory]
@@ -258,8 +262,12 @@ public class DurableMissionPackageValidatorTests
 
         var (_, restored) = RoundTrip(package!);
         AssertSameHashAndValid(package!, restored);
+        Assert.Equal(DurableMissionPackageValidator.LegacyFormatVersion, restored.FormatVersion);
+        Assert.Null(restored.ProviderSelections);
         Assert.Equal(new DurableModelSelection(provider, model), restored.Selection);
         Assert.True(DurableModelSelection.IsClientProvider(restored.Selection!.Provider));
+        Assert.True(DurableMissionPackageValidator.TryValidate(restored, out var validated, out reason), reason);
+        Assert.Equal(new KeyValuePair<string, DurableModelSelection>(name, restored.Selection), Assert.Single(validated!.SelectedProviders));
         Assert.False(DurableMissionPackageValidator.TryValidate(restored with { Selection = new(provider, "other") }, out _, out reason));
         Assert.Contains("hash", reason);
         Assert.False(DurableMissionPackageValidator.TryValidate(restored with { Selection = new("openai", model) }, out _, out reason));
@@ -340,18 +348,186 @@ public class DurableMissionPackageValidatorTests
     }
 
     [Fact]
-    public void Construction_rejects_a_TOML_selection_with_mixed_reachable_profiles()
+    public void Legacy_selection_cannot_bind_multiple_profiles()
     {
-        var original = Package("mission Root(message) = { Reader using first -> Reader }", "Root", "message", "Reader");
-        var profiles = new Dictionary<string, ProviderProfile> { ["first"] = new() { Provider = "openai", Model = "gpt-4o" } };
+        var original = NamedPackage() with { FormatVersion = DurableMissionPackageValidator.LegacyFormatVersion, ProviderSelections = null };
+        var rehashed = Rehash(original with { Selection = new("openai", "gpt-4o") });
+
+        Assert.False(DurableMissionPackageValidator.TryValidate(rehashed, out _, out var reason));
+        Assert.Contains("exactly one reachable LLM provider profile", reason);
+    }
+
+    [Fact]
+    public void Construction_pins_reachable_CLI_profiles_in_ordinal_order()
+    {
+        const string source = """
+            mission Root(message) = { Reader -> Child -> parallel { Reader using audit Checker } }
+            mission Child = { Reader using review when(message: "review") }
+            mission Unused = { Reader using ignored }
+            """;
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["review"] = CliProfile("claude", "review-model"),
+            ["default"] = CliProfile("codex", "draft-model"),
+            ["audit"] = CliProfile("codex", "audit-model"),
+            ["ignored"] = new() { Provider = "openai", Model = "gpt-4o" },
+        };
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(source, [Resolved("Reader"), Resolved("Checker")], [], profiles,
+            out var package, out var reason), reason);
+
+        Assert.Equal(DurableMissionPackageValidator.NamedProviderSelectionsFormatVersion, package!.FormatVersion);
+        Assert.Null(package.Selection);
+        Assert.NotNull(package.ProviderSelections);
+        Assert.Equal([
+            new DurableProviderSelection("audit", new("codex-cli", "audit-model")),
+            new DurableProviderSelection("default", new("codex-cli", "draft-model")),
+            new DurableProviderSelection("review", new("claude-cli", "review-model")),
+        ], package.ProviderSelections);
+        var (json, restored) = RoundTrip(package);
+        Assert.Contains("\"providerSelections\"", json);
+        Assert.Equal(package.ProviderSelections, restored.ProviderSelections);
+        Assert.True(DurableMissionPackageValidator.TryValidate(restored, out var validated, out reason), reason);
+        Assert.Equal(["audit", "default", "review"], validated!.ProviderProfileNames);
+        Assert.Equal(new DurableModelSelection("claude-cli", "review-model"), validated.SelectedProviders["review"]);
+        Assert.False(validated.SelectedProviders.ContainsKey("Review"));
+    }
+
+    [Theory]
+    [InlineData(null, null, "default")]
+    [InlineData(null, "review", "default")]
+    [InlineData("default", "Review", "review")]
+    public void Construction_names_missing_reachable_profiles(string? defaultName, string? reviewName, string missing)
+    {
+        var original = NamedPackage();
+        var profiles = new Dictionary<string, ProviderProfile>(StringComparer.OrdinalIgnoreCase);
+        if (defaultName is not null) profiles[defaultName] = CliProfile("codex", "draft-model");
+        if (reviewName is not null) profiles[reviewName] = CliProfile("claude", "review-model");
+
+        Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out var package, out var reason));
+        Assert.Null(package);
+        Assert.Contains($"'{missing}' is missing", reason);
+    }
+
+    [Fact]
+    public void Construction_requires_subscription_CLI_declarations_for_multiple_profiles()
+    {
+        var original = NamedPackage();
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["default"] = CliProfile("codex", "draft-model"),
+            ["review"] = new() { Provider = "openai", Model = "gpt-4o" },
+        };
 
         Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
             out _, out var reason));
-        Assert.Contains("exactly one reachable LLM provider profile", reason);
+        Assert.Contains("'review' must use a subscription CLI", reason);
 
-        var rehashed = Rehash(original with { Selection = new("openai", "gpt-4o") });
-        Assert.False(DurableMissionPackageValidator.TryValidate(rehashed, out _, out reason));
-        Assert.Contains("exactly one reachable LLM provider profile", reason);
+        profiles["review"] = CliProfile("unsupported", "review-model");
+        Assert.False(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out _, out reason));
+        Assert.Contains("'review': cli must be either claude or codex", reason);
+    }
+
+    [Fact]
+    public void Named_selection_hash_ignores_order_and_binds_name_provider_and_model()
+    {
+        var package = NamedPackage();
+        var entries = package.ProviderSelections!;
+        var reordered = package with { ProviderSelections = [entries[1], entries[0]] };
+        AssertSameHashAndValid(package, reordered);
+
+        var review = entries[1];
+        AssertBindingChangesHash(review with { ProfileName = "elsewhere" });
+        AssertBindingChangesHash(review with { Selection = review.Selection with { Provider = "codex-cli" } });
+        AssertBindingChangesHash(review with { Selection = review.Selection with { Model = "different-model" } });
+
+        void AssertBindingChangesHash(DurableProviderSelection changed)
+        {
+            var tampered = package with { ProviderSelections = [entries[0], changed] };
+            Assert.False(DurableMissionPackageValidator.TryValidate(tampered, out _, out var reason));
+            Assert.Contains("hash", reason);
+        }
+    }
+
+    [Fact]
+    public void Construction_preserves_named_effort_locally_and_omits_it_from_hash_and_JSON()
+    {
+        var original = NamedPackage();
+        var profiles = new Dictionary<string, ProviderProfile>
+        {
+            ["default"] = CliProfile("codex", "draft-model", " future level "),
+            ["review"] = CliProfile("claude", "review-model", "low"),
+        };
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(original.MissionSource, original.ResolvedExperts, [], profiles,
+            out var package, out var reason), reason);
+        Assert.True(DurableMissionPackageValidator.TryValidate(package!, out var validated, out reason), reason);
+        Assert.Equal(" future level ", validated!.SelectedProviders["default"].Effort);
+        Assert.Equal("low", validated.SelectedProviders["review"].Effort);
+        Assert.Equal(Rehash(original with { Assets = [] }).PackageHash, package!.PackageHash);
+        var (json, restored) = RoundTrip(package);
+        Assert.DoesNotContain("effort", json);
+        AssertSameHashAndValid(package, restored);
+        Assert.All(restored.ProviderSelections!, entry => Assert.Null(entry.Selection.Effort));
+    }
+
+    [Fact]
+    public void Legacy_packages_reject_even_empty_named_selection_arrays()
+    {
+        var legacy = RootPackage();
+        AssertInvalidShape(legacy with { ProviderSelections = [] });
+        AssertInvalidShape(legacy with { ProviderSelections = [new("default", new("codex-cli", "draft-model"))] });
+    }
+
+    [Fact]
+    public void Named_packages_reject_invalid_discriminators_and_entries_before_hashing()
+    {
+        var package = NamedPackage();
+        var entries = package.ProviderSelections!;
+        AssertInvalidShape(package with { ProviderSelections = null });
+        AssertInvalidShape(package with { ProviderSelections = [] });
+        AssertInvalidShape(package with { ProviderSelections = [entries[0]] });
+        AssertInvalidShape(package with { Selection = entries[0].Selection });
+        AssertInvalidShape(package with { ProviderSelections = [null!, entries[1]] });
+        AssertInvalidShape(package with { ProviderSelections = [new(null!, entries[0].Selection), entries[1]] });
+        AssertInvalidShape(package with { ProviderSelections = [new("default", null!), entries[1]] });
+        AssertInvalidShape(package with { ProviderSelections = [entries[0], entries[0]] });
+        AssertInvalidShape(package with { ProviderSelections = [entries[0], new("review", new("openai", "gpt-4o"))] });
+        AssertInvalidShape(package with { ProviderSelections = [entries[0], new("review", new("claude-cli", "--help"))] });
+        AssertInvalidShape(package with { ProviderSelections = [entries[0], new("review", entries[1].Selection with { Effort = " " })] });
+    }
+
+    [Theory]
+    [InlineData("unreachable")]
+    [InlineData("Review")]
+    public void Named_packages_require_exact_reachable_profile_names(string other)
+    {
+        var package = NamedPackage();
+        var entries = package.ProviderSelections!;
+        var changed = entries[1] with { ProfileName = other };
+
+        var missing = Rehash(package with { ProviderSelections = [entries[0], changed] });
+        Assert.False(DurableMissionPackageValidator.TryValidate(missing, out _, out var reason));
+        Assert.Contains("'review' is missing", reason);
+
+        var extra = Rehash(package with { ProviderSelections = [.. entries, changed] });
+        Assert.False(DurableMissionPackageValidator.TryValidate(extra, out _, out reason));
+        Assert.Contains("unreachable profile", reason);
+    }
+
+    [Fact]
+    public void Named_packages_preserve_the_lower_bound_and_serialized_size_checks()
+    {
+        var package = NamedPackage();
+        var entries = package.ProviderSelections!;
+        var oversized = entries[0] with { ProfileName = new string('a', DurableMissionPackageValidator.MaxPackageUtf8Bytes) };
+        AssertInvalidShape(package with { ProviderSelections = [oversized, entries[1]] });
+
+        var asset = Asset("large.bin", new byte[3 * 1024 * 1024]);
+        Assert.False(DurableMissionPackageValidator.TryValidate(Rehash(package with { Assets = [asset] }), out _, out var reason));
+        Assert.Contains("serialized", reason);
     }
 
     [Theory]
@@ -365,6 +541,22 @@ public class DurableMissionPackageValidatorTests
         var original = Rehash(RootPackage() with { Selection = new(provider, model) });
 
         Assert.False(DurableMissionPackageValidator.TryValidate(original, out _, out var reason));
+        Assert.Contains("shape", reason);
+    }
+
+    private static DurableMissionPackageInput NamedPackage() =>
+        Rehash(Package("mission Root(message) = { Reader -> Reader using review }", "Root", "message", "Reader") with
+        {
+            FormatVersion = DurableMissionPackageValidator.NamedProviderSelectionsFormatVersion,
+            ProviderSelections = [new("default", new("codex-cli", "draft-model")), new("review", new("claude-cli", "review-model"))],
+        });
+
+    private static ProviderProfile CliProfile(string cli, string model, string? effort = null) =>
+        new() { Provider = "cli", Cli = cli, Model = model, Effort = effort };
+
+    private static void AssertInvalidShape(DurableMissionPackageInput package)
+    {
+        Assert.False(DurableMissionPackageValidator.TryValidate(package, out _, out var reason));
         Assert.Contains("shape", reason);
     }
 

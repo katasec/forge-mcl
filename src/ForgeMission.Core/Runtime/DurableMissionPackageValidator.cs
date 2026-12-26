@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,7 +15,9 @@ namespace ForgeMission.Core.Runtime;
 /// <summary>The single pure constructor and validator for resolved durable mission content.</summary>
 public static class DurableMissionPackageValidator
 {
-    public const int CurrentFormatVersion = 1;
+    public const int LegacyFormatVersion = 1;
+    public const int NamedProviderSelectionsFormatVersion = 2;
+    public const int CurrentFormatVersion = LegacyFormatVersion;
     public const int MaxPackageUtf8Bytes = 4 * 1024 * 1024;
     public const string DefaultProviderProfile = "default";
 
@@ -38,9 +41,10 @@ public static class DurableMissionPackageValidator
                 return false;
             }
 
-            var raw = new DurableMissionPackageInput(CurrentFormatVersion, "", missionSource, root.Name,
+            var raw = new DurableMissionPackageInput(LegacyFormatVersion, "", missionSource, root.Name,
                 root.Params.FirstOrDefault() ?? "", resolvedExperts, assets);
-            if (!TryValidateShape(raw, out reason) || !TryValidateContent(raw, ast, providers, out var validated, out reason))
+            if (!TryValidateShape(raw, out reason) || !TryValidateContent(raw, ast,
+                providers ?? ReadOnlyDictionary<string, ProviderProfile>.Empty, out var validated, out reason))
                 return false;
 
             raw = validated!.Input;
@@ -89,13 +93,12 @@ public static class DurableMissionPackageValidator
             var profiles = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
                 .Where(step => experts.TryGetValue(step.ExpertName, out var expert) && expert.Kind == ExpertKinds.Llm)
                 .Select(step => step.Using ?? DefaultProviderProfile).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            var selection = ResolveSelection(package.Selection, profiles, providers);
-            if (selection != package.Selection)
+            if (providers is not null)
             {
-                package = package with { Selection = selection };
+                package = PinSelections(package, profiles, providers);
                 if (!TryValidateShape(package, out reason)) return false;
             }
-            validated = new(package, ast, experts, names, profiles);
+            validated = new(package, ast, experts, names, profiles) { SelectedProviders = BindSelections(package, profiles) };
             return true;
         }
         catch (Exception exception) when (exception is ExpertLoadException or AggregateExpertLoadException
@@ -106,20 +109,61 @@ public static class DurableMissionPackageValidator
         }
     }
 
-    private static DurableModelSelection? ResolveSelection(DurableModelSelection? selection, IReadOnlyList<string> profiles,
-        IReadOnlyDictionary<string, ProviderProfile>? providers)
+    private static DurableMissionPackageInput PinSelections(DurableMissionPackageInput package, string[] profiles,
+        IReadOnlyDictionary<string, ProviderProfile> providers)
     {
-        if (selection is null && (providers is null || !profiles.Any(providers.ContainsKey))) return null;
-        if (profiles.Count != 1)
-            throw new InvalidOperationException("A durable model selection requires exactly one reachable LLM provider profile.");
-        if (selection is not null) return selection;
+        if (profiles.Length == 0) return package;
 
-        var profile = providers![profiles[0]] ?? throw new InvalidOperationException("The declared provider profile is missing.");
+        var declared = new Dictionary<string, ProviderProfile>(providers, StringComparer.Ordinal);
+        if (profiles is [var singleton])
+            return declared.TryGetValue(singleton, out var profile)
+                ? package with { Selection = ResolveProfile(singleton, profile) }
+                : package;
+
+        return package with
+        {
+            FormatVersion = NamedProviderSelectionsFormatVersion,
+            ProviderSelections = profiles.Select(name => PinNamedSelection(name, declared.GetValueOrDefault(name))).ToArray(),
+        };
+    }
+
+    private static DurableProviderSelection PinNamedSelection(string name, ProviderProfile? profile)
+    {
+        var selection = ResolveProfile(name, profile);
+        if (!DurableModelSelection.IsClientProvider(selection.Provider))
+            throw new InvalidOperationException($"Provider profile '{name}' must use a subscription CLI when multiple profiles are reachable.");
+        return new(name, selection);
+    }
+
+    private static DurableModelSelection ResolveProfile(string name, ProviderProfile? profile)
+    {
+        if (profile is null)
+            throw new InvalidOperationException($"Provider profile '{name}' is missing.");
         if (profile.CliError is { } error)
-            throw new InvalidOperationException(error);
+            throw new InvalidOperationException($"Provider profile '{name}': {error}.");
         if (DurableModelSelection.IsClientProvider(profile.Provider))
-            throw new InvalidOperationException("A CLI profile must specify provider = \"cli\" and a cli field.");
+            throw new InvalidOperationException($"Provider profile '{name}' must specify provider = \"cli\" and a cli field.");
         return new(profile.Provider == "cli" ? profile.Cli + "-cli" : profile.Provider, profile.Model) { Effort = profile.Effort };
+    }
+
+    private static IReadOnlyDictionary<string, DurableModelSelection> BindSelections(DurableMissionPackageInput package, string[] profiles)
+    {
+        if (package.ProviderSelections is { } entries) return BindNamedSelections(entries, profiles);
+        if (package.Selection is not { } selection) return ReadOnlyDictionary<string, DurableModelSelection>.Empty;
+        if (profiles is not [var name])
+            throw new InvalidOperationException("A durable model selection requires exactly one reachable LLM provider profile.");
+        return new Dictionary<string, DurableModelSelection>(StringComparer.Ordinal) { [name] = selection }.AsReadOnly();
+    }
+
+    private static IReadOnlyDictionary<string, DurableModelSelection> BindNamedSelections(DurableProviderSelection[] entries, string[] profiles)
+    {
+        var selected = entries.ToDictionary(entry => entry.ProfileName, entry => entry.Selection, StringComparer.Ordinal);
+        var missing = profiles.FirstOrDefault(name => !selected.ContainsKey(name));
+        if (missing is not null)
+            throw new InvalidOperationException($"Provider profile '{missing}' is missing a selection.");
+        if (selected.Count != profiles.Length)
+            throw new InvalidOperationException("Named provider selections include an unreachable profile.");
+        return selected.AsReadOnly();
     }
 
     public static bool TryValidateInputNames(ValidatedDurableMissionPackage package,
@@ -179,11 +223,29 @@ public static class DurableMissionPackageValidator
         if (package.Selection is { } selection)
         {
             Append(canonical, "selection");
-            Append(canonical, selection.Provider);
-            Append(canonical, selection.Model);
+            AppendSelection(canonical, selection);
         }
+        if (package.ProviderSelections is { } entries)
+            AppendNamedSelections(canonical, entries);
 
         return Hash(Encoding.UTF8.GetBytes(canonical.ToString()));
+    }
+
+    private static void AppendNamedSelections(StringBuilder canonical, DurableProviderSelection[] entries)
+    {
+        Append(canonical, "providerSelections");
+        Append(canonical, entries.Length.ToString(CultureInfo.InvariantCulture));
+        foreach (var entry in entries.OrderBy(entry => entry.ProfileName, StringComparer.Ordinal))
+        {
+            Append(canonical, entry.ProfileName);
+            AppendSelection(canonical, entry.Selection);
+        }
+    }
+
+    private static void AppendSelection(StringBuilder canonical, DurableModelSelection selection)
+    {
+        Append(canonical, selection.Provider);
+        Append(canonical, selection.Model);
     }
 
     private static bool TryValidateShape(DurableMissionPackageInput package, out string? reason)
@@ -200,12 +262,27 @@ public static class DurableMissionPackageValidator
     }
 
     private static bool ValidShape(DurableMissionPackageInput? package) => package is not null
-        && package.FormatVersion == CurrentFormatVersion && !string.IsNullOrWhiteSpace(package.MissionSource)
+        && !string.IsNullOrWhiteSpace(package.MissionSource)
         && !string.IsNullOrWhiteSpace(package.RootMissionName) && package.RootInputName is not null
         && package.PackageHash is not null && package.ResolvedExperts is not null
         && package.ResolvedExperts.All(ValidExpertShape) && (package.Assets ?? []).All(ValidAssetShape)
-        && (package.Selection is not { } selection || ValidSelection(selection))
-        && MinimumContentBytes(package) <= MaxPackageUtf8Bytes;
+        && ValidProviderShape(package)
+        && MinimumContentBytes(package) <= MaxPackageUtf8Bytes
+        && (package.ProviderSelections is not { } entries ||
+            entries.Select(entry => entry.ProfileName).Distinct(StringComparer.Ordinal).Count() == entries.Length);
+
+    private static bool ValidProviderShape(DurableMissionPackageInput package) => package.FormatVersion switch
+    {
+        LegacyFormatVersion => package.ProviderSelections is null
+            && (package.Selection is not { } selection || ValidSelection(selection)),
+        NamedProviderSelectionsFormatVersion => package.Selection is null
+            && package.ProviderSelections is { Length: >= 2 } entries && entries.All(ValidNamedSelection),
+        _ => false,
+    };
+
+    private static bool ValidNamedSelection(DurableProviderSelection? entry) => entry is not null
+        && DurableMissionInputPolicy.IsIdentifier(entry.ProfileName)
+        && entry.Selection is { } selection && DurableModelSelection.IsClientProvider(selection.Provider) && ValidSelection(selection);
 
     private static bool ValidSelection(DurableModelSelection selection) =>
         DurableModelSelection.IsClientProvider(selection.Provider)
@@ -228,6 +305,7 @@ public static class DurableMissionPackageValidator
     private static long MinimumContentBytes(DurableMissionPackageInput package) => (long)package.MissionSource.Length
         + package.RootMissionName.Length + package.RootInputName.Length + package.PackageHash.Length
         + (package.Selection?.Provider.Length ?? 0) + (package.Selection?.Model.Length ?? 0)
+        + (package.ProviderSelections ?? []).Sum(entry => (long)entry.ProfileName.Length + entry.Selection.Provider.Length + entry.Selection.Model.Length)
         + package.ResolvedExperts.Sum(e => (long)e.Name.Length + e.LockSource.Length + e.LockPath.Length + e.LockHash.Length + e.ExpertMarkdown.Length)
         + (package.Assets ?? []).Sum(a => (long)a.Path.Length + a.ContentType.Length + a.Sha256.Length + a.Bytes.LongLength);
 
@@ -345,7 +423,12 @@ public sealed record DurableMissionPackageInput(int FormatVersion, string Packag
     IReadOnlyList<DurableMissionAssetInput>? Assets = null)
 {
     public DurableModelSelection? Selection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DurableProviderSelection[]? ProviderSelections { get; init; }
 }
+
+public sealed record DurableProviderSelection(string ProfileName, DurableModelSelection Selection);
 
 public sealed record DurableModelSelection(string Provider, string Model)
 {
@@ -357,7 +440,11 @@ public sealed record DurableModelSelection(string Provider, string Model)
 }
 
 public sealed record ValidatedDurableMissionPackage(DurableMissionPackageInput Input, MclProgram Ast,
-    Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames);
+    Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames)
+{
+    public IReadOnlyDictionary<string, DurableModelSelection> SelectedProviders { get; internal init; } =
+        ReadOnlyDictionary<string, DurableModelSelection>.Empty;
+}
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(DurableMissionPackageInput))]
