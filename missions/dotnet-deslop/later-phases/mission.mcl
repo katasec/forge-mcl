@@ -1,9 +1,0 @@
-mission DotnetDeslop(request, phase, evidence) = {
-    parallel {
-        PhaseReview
-        ScopeReview
-    }
-    -> Backlog
-}
-
-output(DotnetDeslop)

@@ -205,6 +205,44 @@ RBAC, and operational concerns.
 
 ---
 
+## Passing a task to an expert
+
+Use the expert's Markdown for the reusable role and review criteria. Pass the assignment as mission input.
+
+```fsharp
+mission Review(task) = {
+    CodeReviewer
+}
+
+output(Review)
+```
+
+```bash
+forge run ./mission.mcl "Review src/CsAnything for behavior-preserving cleanup."
+```
+
+The positional prompt fills the first mission parameter, `task`, and becomes the first expert's user message.
+
+In a sequence, the preceding step's text output becomes the next expert's user message. Use a named binding to give that expert a separate task.
+
+```fsharp
+mission ReviewWithContext(scope, review_task) = {
+    CollectContext
+    -> CodeReviewer(task: review_task)
+}
+
+output(ReviewWithContext)
+```
+
+```bash
+forge run ./mission.mcl "src/CsAnything" \
+  --input "review_task=Review for behavior-preserving cleanup."
+```
+
+`CollectContext` receives the scope. `CodeReviewer` receives the collected text as its user message and renders the assignment at `{{task}}` in its expert Markdown. See [`.NET De-slop`](dotnet-deslop/) for a mission that passes separate tasks to parallel reviewers and binds their reports into the consolidation expert.
+
+---
+
 ## Quality-convergence loop
 
 ```fsharp
@@ -425,7 +463,7 @@ Critics and reviewers that find issues always pass their output downstream — t
 
 | Variable | Value |
 |----------|-------|
-| `{{output}}` | Previous step's text output. Empty string on first step. |
+| `{{output}}` | Previous step's text output. On the first step of `forge run`, the positional prompt. |
 | `{{attempt}}` | Current loop iteration, 1-based. Always `1` without `loop`. |
 | `{{max_loops}}` | Declared loop cap. Always `1` without `loop`. |
 | `{{ExpertName}}` | Output from a named step in a `parallel {}` block. |
@@ -444,7 +482,7 @@ Critics and reviewers that find issues always pass their output downstream — t
 | [`loop-demo-naive`](loop-demo-naive/) | Same question, no retry — shows the contrast |
 | [`when-routing`](when-routing/) | `when()` — classifier routes to the right specialist |
 | [`parallel-synthesis`](parallel-synthesis/) | `parallel {}` — three independent analysts, one synthesiser |
-| [`dotnet-deslop`](dotnet-deslop/) | Stage 1 .NET cleanup discovery and one-carve handoff |
+| [`dotnet-deslop`](dotnet-deslop/) | .NET cleanup discovery with a build baseline, parallel review, and backlog consolidation |
 | [`rule-gate-demo`](rule-gate-demo/) | `kind: rule` — deterministic gate with loop feedback |
 | [`sdlc-agent`](sdlc-agent/) | Mission composition — sub-missions as steps |
 

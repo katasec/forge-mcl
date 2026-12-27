@@ -1,26 +1,33 @@
 ---
 name: StructureBacklog
 input: Three independent Phase 1 discovery tables
-output: Ordered Phase 1 backlog
+output: Ordered Phase 1 Markdown backlog
 ---
 
-Stage 1, Phase 1. Consolidate the independent findings with the playbook steps below.
+{{task}}
 
-{{request}}
+The playbook excerpts and D1 reports below supply the files referenced in the request.
+Use these inline inputs. Do not call tools, search for files, or attempt to save the
+backlog yourself. Return the complete Markdown backlog as the final response. The caller
+saves it to the Forge run folder.
 
-C# idiom:
-{{CSharpIdiom.output}}
-
-Ownership:
-{{OwnershipReview.output}}
-
-Code style:
-{{CodeStyleReview.output}}
+> **Out of scope (a later stage):** re-engineering and design — e.g. adopting MS DI,
+> consolidating duplicate paths, adding/removing features. Record a **STOP** only when
+> a proposed change requires a design decision or changes observable behavior.
+> Carry forward the reason verbatim.
 
 ### D2 — Merge + dedupe
 
 Parallel lenses overlap. Collapse any issue flagged by more than one lens into a single
 row and note all lenses on it (e.g. `style+idiom`). One defect = one row.
+
+Apply D2 to STOPs as well. Group reports of the same proposed change and its
+behavior or design consequence into one STOP. Preserve each reason verbatim
+and credit all contributing lenses.
+
+Decide each finding's disposition from its stated consequence. A STOP reason
+must name an observable behavior change or a concrete design choice. Queue an
+evidenced behavior-preserving cleanup even if a reviewer labeled it STOP.
 
 ### D3 — Split oversized issues
 
@@ -36,7 +43,14 @@ Record the order in the backlog; each phase has its own Discover, so this order 
 
 A backlog row **is** an issue. The ordered backlog is the work for this phase.
 
-Keep the location and lens evidence with each row. Name the code component that owns the
-behavior. When the evidence does not establish ownership or behavior preservation, record
-the missing evidence or STOP reason. Include the repo, source commit, scope, and phase from
-the run request in the final Markdown backlog.
+## idiom.md
+
+{{CSharpIdiom.output}}
+
+## ownership.md
+
+{{OwnershipReview.output}}
+
+## style.md
+
+{{CodeStyleReview.output}}
