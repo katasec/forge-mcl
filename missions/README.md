@@ -239,7 +239,7 @@ forge run ./mission.mcl "src/CsAnything" \
   --input "review_task=Review for behavior-preserving cleanup."
 ```
 
-`CollectContext` receives the scope. `CodeReviewer` receives the collected text as its user message and renders the assignment at `{{task}}` in its expert Markdown. See [`.NET De-slop`](dotnet-deslop/) for a mission that passes separate tasks to parallel reviewers and binds their reports into the consolidation expert.
+`CollectContext` receives the scope. `CodeReviewer` receives the collected text as its user message and renders the assignment at `{{task}}` in its expert Markdown. See [`.NET De-slop Phase 1`](dotnet-deslop/phase-1/) for a mission that passes separate tasks to parallel reviewers and binds their reports into the consolidation expert.
 
 ---
 
@@ -482,7 +482,7 @@ Critics and reviewers that find issues always pass their output downstream — t
 | [`loop-demo-naive`](loop-demo-naive/) | Same question, no retry — shows the contrast |
 | [`when-routing`](when-routing/) | `when()` — classifier routes to the right specialist |
 | [`parallel-synthesis`](parallel-synthesis/) | `parallel {}` — three independent analysts, one synthesiser |
-| [`dotnet-deslop`](dotnet-deslop/) | .NET cleanup discovery with a build baseline, parallel review, and backlog consolidation |
+| [`dotnet-deslop`](dotnet-deslop/) | Three phases of .NET cleanup discovery with a build baseline, parallel review, and backlog consolidation |
 | [`rule-gate-demo`](rule-gate-demo/) | `kind: rule` — deterministic gate with loop feedback |
 | [`sdlc-agent`](sdlc-agent/) | Mission composition — sub-missions as steps |
 

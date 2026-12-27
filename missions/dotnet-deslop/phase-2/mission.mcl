@@ -1,0 +1,11 @@
+mission PhaseTwo(request, repo, evidence, duplicates_task, coverage_task, simplicity_task, duplicates_reference, coverage_reference, simplicity_reference) = {
+    RunBaseline
+    -> parallel {
+        DuplicateReview(task: duplicates_task) using duplicates
+        ComplexityReview(task: coverage_task) using coverage
+        SimplicityReview(task: simplicity_task) using simplicity
+    }
+    -> CleanupBacklog(task: request) using default
+}
+
+output(PhaseTwo)

@@ -1,0 +1,11 @@
+mission PhaseThree(request, repo, evidence, deferred, anti_patterns_task, anti_patterns_reference, smells_task, smells_reference, gaps_task, gaps_reference) = {
+    RunBaseline
+    -> parallel {
+        AntiPatternReview(task: anti_patterns_task) using anti_patterns
+        SmellReview(task: smells_task) using smells
+        GapReview(task: gaps_task) using gaps
+    }
+    -> CleanupBacklog(task: request) using default
+}
+
+output(PhaseThree)
