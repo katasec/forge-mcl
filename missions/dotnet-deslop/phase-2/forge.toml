@@ -1,0 +1,26 @@
+[package]
+assets = ["experts/RunBaseline/baseline.py"]
+
+[providers.duplicates]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.2-sol"
+effort = "high"
+
+[providers.coverage]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[providers.simplicity]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.2-sol"
+effort = "high"
+
+[providers.default]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.3-astra"
+effort = "high"
