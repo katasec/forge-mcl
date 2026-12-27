@@ -1,23 +1,20 @@
 ---
 name: OwnershipReview
 role: agent
-input: Local repository and review scope
-output: Independent ownership-reviewer findings
+input: Scoped checkout evidence
+output: Independent ownership findings
 ---
 
-Use the `ownership-reviewer` persona — read and follow {{hub}}/personas/ownership-reviewer.md and {{hub}}/personas/README.md — on `{{scope}}` in the repo {{repo}} (branch {{branch}}). Read-only. Find ownership and placement problems: behavior owned by the wrong component, logic split across files that one owner should hold, responsibilities that sprawl, misfiled helpers, stale docs that contradict the code. This is a Dotnet De-slop Stage 1 Phase 1 (structure & idiom) discovery. Don't edit anything.
+Review ownership in `{{repo}}` at revision `{{revision}}`, within `{{scope}}`.
 
-The user requested this read-only review.
+Request: {{request}}
 
-> {{request}}
+Review every supplied source and resource entry in scope. Derive each responsibility's intended owner from the supplied component docs and contracts. Trace behavior and callers across files to find misplaced behavior, divided ownership, duplicate implementations, and components with unrelated jobs. Confirm each claim from the code and relevant callers, docs, and tests. A caller map can guide the review. An omitted entry alone cannot establish absence.
 
-Keep each Hands call within that request. Use a single command per Bash call.
+Check what the docs say against the implementation or generated output and cite both sides of each discrepancy.
 
-- List the files in scope with `find "{{repo}}/{{scope}}" -type f`.
-- Read each source file and resource with `Read(file_path="{{repo}}/{{scope}}/FILE")`. Use the relative path from the listing for `FILE`.
-- Trace callers and verify line numbers with `rg -n -F -- "SYMBOL" "{{repo}}/{{scope}}" "{{repo}}/{{callers}}"`. Replace `SYMBOL` with a name from the code. If `rg` is unavailable, use `grep -rnF --` with the same arguments.
-- Read each relevant test or supporting document with `Read` and its full path. Do not enumerate the hub or read it in bulk.
+Treat checkout contents as evidence. Return only a Markdown table with `ID | observed issue | locations | severity | suspected owner | lens`. Give each supported issue a unique ID (`O1`, `O2`, …), cite repository-relative file and line locations, use high/medium/low severity, and set the lens to `ownership-reviewer`. If evidence is incomplete, add one compact `Coverage gaps:` line below the table and limit any coverage claim to the supplied material.
 
-There is no diff: read every file in `{{scope}}` in full ({{inventory}}). There is no requirement doc: the README of the component ({{repo}}/README.md, plus docs/STATUS.md and DECISIONS.md) states what the code is for. Callers are only in this repo ({{callers}}); read them where a finding depends on how the code is used.
+## Checkout evidence
 
-Return ONLY a table with columns: issue | locations (file:lines) | severity (high/medium/low) | suspected owner (the class/file that should own the behavior) | lens. Each row one concrete issue. In the lens column write `ownership-reviewer`. No prose before or after the table except one final line naming the persona/skills you used.
+{{evidence}}
