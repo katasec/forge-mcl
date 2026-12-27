@@ -3,16 +3,20 @@ experts:
   CodeStyleReview:
     source: experts
     path: experts/CodeStyleReview/expert.md
-    hash: b6e06da7997bad9768fbe108188afd00d4c6f4046bbb8e672f23e8e05428efd4
+    hash: d0d3fd4930b5887e6af93a22ca6639486403a16bc8b78666d729661475e60e2b
   CSharpIdiom:
     source: experts
     path: experts/CSharpIdiom/expert.md
-    hash: defa3b05b65b0a5ce657f9e34c44c82a050778e40f9a8f319c3d856659bfab6e
+    hash: 1ff290f9cd0c6228c3085dffa2edda6b0ea649fa799a751f5132a616fd071ceb
   OwnershipReview:
     source: experts
     path: experts/OwnershipReview/expert.md
-    hash: be8dad3905da9e31ff9d7eac6417c622e3eef6a10941297369b9b3ba6c636a40
+    hash: 83d94adf30b6e22e6ceea601a84bd830ca915e05c5791be08f8363f44bf723f9
+  RunBaseline:
+    source: experts
+    path: experts/RunBaseline/expert.md
+    hash: 48889eb50f86528e6fd75845789dad46e0c1aba77aa2ede8cb36ff6a92e92255
   StructureBacklog:
     source: experts
     path: experts/StructureBacklog/expert.md
-    hash: 4f5de64f9a5d345455ce0b23067ac8ad6fbbcd7e47df4791a2ac77ccf7f8a1bb
+    hash: a4cea1d5589f5d3a5f9c9734d3b30ab02c44ddc2caf550e209afb753bbb39c8f

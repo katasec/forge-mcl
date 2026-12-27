@@ -2,5 +2,13 @@
   {
     "name": "csharp-expert",
     "input": "csharp_expert"
+  },
+  {
+    "name": "csharp-refactoring",
+    "input": "csharp_refactoring"
+  },
+  {
+    "name": "dotnet-aot-compat",
+    "input": "dotnet_aot_compat"
   }
 ]
