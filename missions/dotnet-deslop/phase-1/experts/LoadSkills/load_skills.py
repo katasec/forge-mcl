@@ -1,0 +1,27 @@
+"""Read the Phase 1 prerequisites from the same directories as Forge CLI."""
+
+import json
+from pathlib import Path
+
+
+REQUIRED = ("csharp-expert", "csharp-refactoring", "dotnet-aot-compat")
+
+
+def read_skill(home, name):
+    for root in (".agents", ".codex", ".claude"):
+        path = home / root / "skills" / name / "SKILL.md"
+        try:
+            text = path.read_bytes().decode("utf-8-sig")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError) as error:
+            raise SystemExit(f"Cannot read required skill '{name}' at {path}. {error}") from None
+        if not text.strip() or "\x00" in text:
+            raise SystemExit(f"Invalid skill file at {path}. Reinstall '{name}' before running this mission.")
+        return text
+    raise SystemExit(f"Required skill '{name}' is not installed. Install it before running this mission.")
+
+
+if __name__ == "__main__":
+    home = Path.home()
+    print(json.dumps({name.replace("-", "_"): read_skill(home, name) for name in REQUIRED}))

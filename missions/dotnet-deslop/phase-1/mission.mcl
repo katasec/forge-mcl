@@ -1,11 +1,13 @@
-mission DotnetDeslop(request, repo, evidence, csharp_expert, csharp_refactoring, dotnet_aot_compat, idiom_task, ownership_task, style_task) = {
-    RunBaseline
+mission DotnetDeslop(path) = {
+    LoadSkills
+    -> ReadCheckout
+    -> RunBaseline
     -> parallel {
-        CSharpIdiom(task: idiom_task) using idiom
-        OwnershipReview(task: ownership_task) using ownership
-        CodeStyleReview(task: style_task) using style
+        CSharpIdiom using idiom
+        OwnershipReview using ownership
+        CodeStyleReview using style
     }
-    -> StructureBacklog(task: request) using default
+    -> StructureBacklog using default
 }
 
 output(DotnetDeslop)

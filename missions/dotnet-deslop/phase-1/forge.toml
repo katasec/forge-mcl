@@ -1,5 +1,10 @@
 [package]
-assets = ["forge.skills.json", "experts/RunBaseline/baseline.py"]
+assets = [
+    "experts/LoadSkills/load_skills.py",
+    "experts/ReadCheckout/source.py",
+    "experts/ReadCheckout/references.zip",
+    "experts/RunBaseline/baseline.py",
+]
 
 [providers.default]
 provider = "cli"
