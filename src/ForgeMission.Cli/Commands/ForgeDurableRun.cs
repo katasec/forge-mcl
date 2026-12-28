@@ -34,7 +34,7 @@ internal static class ForgeDurableRun
             selector, Directory.GetCurrentDirectory(), ociBase, ct);
         RunInputs.RequireNotRoot(inputs, package.RootInputName);
         inputs = await RunSkills.BindAsync(package, selector, inputs, ct);
-        var report = new ImmediateProgress(message => Console.Error.WriteLine($"error: {message}"));
+        var report = new ImmediateProgress(message => { if (verbose) Console.Error.WriteLine(message); });
         var started = await app.MissionConversations.StartAsync(projectFile, package, report, ct);
         await using var conversation = started.Conversation
             ?? throw new InvalidOperationException(started.Error?.Message ?? "The project could not be opened.");
