@@ -69,6 +69,12 @@ public sealed class CapabilityDispatcher(
         CancellationToken ct,
         Action providerInvoked)
     {
+        if (capabilities.TryGetProvider<IReadOnlyFileProvider>(out var reader))
+        {
+            providerInvoked();
+            return await reader.ReadAsync(request, ct);
+        }
+
         if (!TryResolveFile(request.FilePath, providerInvoked, out var files, out var resolved, out var error))
             return error;
 

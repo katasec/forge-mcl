@@ -160,6 +160,25 @@ public class DurableMissionPackageValidatorTests
         var markdown = $"---\nname: {name}\nkind: {kind}\ninput: text\noutput: text\n{extra}\n---\nAnswer.";
         return new(name, "experts", $"experts/{name}/expert.md", Hash(Encoding.UTF8.GetBytes(markdown)), markdown);
     }
+    [Theory]
+    [InlineData("Child", true)]
+    [InlineData("Draft", false)]
+    public void Reachable_agent_requires_a_reachable_llm(string step, bool expected)
+    {
+        var source = $"mission Root = {{ Draft -> {step} -> Check }}\nmission Child = {{ Reader }}";
+        DurableResolvedExpertInput[] experts =
+        [
+            Resolved("Draft"),
+            Resolved("Reader", extra: "role: agent"),
+            Resolved("Check", "rule", "role: agent\ncheck: word_count >= 1"),
+        ];
+
+        Assert.True(DurableMissionPackageValidator.TryCreate(source, experts, [], out var package, out var reason), reason);
+        Assert.True(DurableMissionPackageValidator.TryValidate(package!, out var validated, out reason), reason);
+        Assert.Equal(expected, validated!.HasReachableAgent);
+        Assert.Equal(["default"], validated.ProviderProfileNames);
+    }
+
     [Fact]
     public void A_step_using_a_listed_profile_is_accepted_and_reports_that_profile()
     {

@@ -36,7 +36,9 @@ public sealed class CapabilityRegistry
     private static IReadOnlyList<AITool> BuildToolDeclarations(IEnumerable<ICapabilityProvider> providers)
     {
         var declarations = new List<AITool>();
-        if (providers.OfType<IFileProvider>().Any())
+        if (providers.OfType<IReadOnlyFileProvider>().Any())
+            declarations.Add(AgentToolDeclarations.Read);
+        else if (providers.OfType<IFileProvider>().Any())
             declarations.AddRange([AgentToolDeclarations.Read, AgentToolDeclarations.Edit, AgentToolDeclarations.Write]);
         if (providers.OfType<ITerminalProvider>().Any())
             declarations.Add(AgentToolDeclarations.Bash);

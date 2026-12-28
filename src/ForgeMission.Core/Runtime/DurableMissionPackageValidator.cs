@@ -90,15 +90,21 @@ public static class DurableMissionPackageValidator
             ValidateSemantics(package, ast);
             ValidateAssets(package, experts);
             var names = DurableMissionInputPolicy.AdmittedNames(ast, experts, package.RootMissionName);
-            var profiles = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
+            var llmSteps = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
                 .Where(step => experts.TryGetValue(step.ExpertName, out var expert) && expert.Kind == ExpertKinds.Llm)
-                .Select(step => step.Using ?? DefaultProviderProfile).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                .ToArray();
+            var profiles = llmSteps.Select(step => step.Using ?? DefaultProviderProfile)
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (providers is not null)
             {
                 package = PinSelections(package, profiles, providers);
                 if (!TryValidateShape(package, out reason)) return false;
             }
-            validated = new(package, ast, experts, names, profiles) { SelectedProviders = BindSelections(package, profiles) };
+            validated = new(package, ast, experts, names, profiles)
+            {
+                SelectedProviders = BindSelections(package, profiles),
+                HasReachableAgent = llmSteps.Any(step => experts[step.ExpertName].IsAgent),
+            };
             return true;
         }
         catch (Exception exception) when (exception is ExpertLoadException or AggregateExpertLoadException
@@ -442,6 +448,7 @@ public sealed record DurableModelSelection(string Provider, string Model)
 public sealed record ValidatedDurableMissionPackage(DurableMissionPackageInput Input, MclProgram Ast,
     Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames)
 {
+    public bool HasReachableAgent { get; internal init; }
     public IReadOnlyDictionary<string, DurableModelSelection> SelectedProviders { get; internal init; } =
         ReadOnlyDictionary<string, DurableModelSelection>.Empty;
 }
