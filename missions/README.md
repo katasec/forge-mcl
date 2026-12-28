@@ -239,7 +239,7 @@ forge run ./mission.mcl "src/CsAnything" \
   --input "review_task=Review for behavior-preserving cleanup."
 ```
 
-`CollectContext` receives the scope. `CodeReviewer` receives the collected text as its user message and renders the assignment at `{{task}}` in its expert Markdown. See [`.NET De-slop Phase 1`](dotnet-deslop/phase-1/) for a mission that passes separate tasks to parallel reviewers and binds their reports into the consolidation expert.
+`CollectContext` receives the scope. `CodeReviewer` receives the collected text as its user message and renders the assignment at `{{task}}` in its expert Markdown. See [`.NET De-slop Phase 1`](dotnet-deslop/phase-1/) for a mission that gives three parallel reviewers the same source snapshot and passes their reports to the supervisor.
 
 ---
 
