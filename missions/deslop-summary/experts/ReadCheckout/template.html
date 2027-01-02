@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>[project] — Deslop executive summary</title><style>:root{--ink:#17272d;--muted:#59666b;--line:#e2e6e5;--paper:#fff;--bg:#f5f6f5;--red:#ca3434;--amber:#ca8b12;--green:#26934a}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,sans-serif;margin:0}main{max-width:1050px;margin:auto;padding:42px 28px 56px}h1{font-size:38px;line-height:1.12;letter-spacing:-1.4px;margin:0 0 12px}h2{font-size:25px;letter-spacing:-.6px;margin:36px 0 13px}p{margin:8px 0 14px}a{color:#096661;text-underline-offset:3px}small,.muted{color:var(--muted);font-size:13px}.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:23px 25px;margin:18px 0}.overall{font-size:34px;line-height:1.1;font-weight:750;margin:5px 0 9px}.badge{display:inline-block;background:#fbeae5;color:#97472e;border-radius:9px;font-weight:650;padding:2px 8px;font-size:12px}.bars{display:grid;grid-template-columns:190px minmax(80px,1fr) 45px;align-items:center;gap:11px 15px;margin:22px 0 8px}.track{height:9px;border-radius:20px;background:#eef0ef;overflow:hidden}.fill{height:100%;border-radius:20px;display:block}.red{background:var(--red)}.amber{background:var(--amber)}.green{background:var(--green)}.score{text-align:right;font-variant-numeric:tabular-nums;font-weight:650}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}.metric{background:#fff;border:1px solid var(--line);padding:15px 17px;border-radius:10px}.metric strong{font-size:26px;font-weight:750;display:block;line-height:1.2;color:#223b41}.metric span{font-size:13px;color:var(--muted)}table{width:100%;border-collapse:collapse;font-size:14px;background:white;border:1px solid var(--line);font-variant-numeric:tabular-nums}th,td{padding:11px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{background:#eaf0ee;font-size:13px}td:first-child{font-weight:650}.scroll{overflow-x:auto}.takeaway{background:#e6efeb;border-left:4px solid #267865;padding:18px 22px;margin-top:25px}.takeaway strong{font-size:17px}.small{font-size:13px}.headmeta{color:var(--muted);margin-bottom:20px}.callout{background:#fff4dd;border-left:4px solid var(--amber);padding:13px 16px;margin:16px 0}footer{margin-top:20px;border-top:1px solid var(--line);padding-top:15px}@media(max-width:650px){main{padding:26px 15px}.card{padding:17px}.bars{grid-template-columns:125px minmax(40px,1fr) 42px;gap:9px}.metrics{grid-template-columns:1fr}th,td{padding:8px;font-size:12px}h1{font-size:30px}}@media print{body{background:white}main{padding:12px}h2{break-after:avoid}tr,.card,.metric,.takeaway{break-inside:avoid}.bars,.track,.fill,th,.takeaway,.badge{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.pattern-status{display:inline-block;font-size:12px;font-weight:650;line-height:1.35;padding:3px 8px;border-radius:7px;white-space:normal}.pattern-confirmed{background:#fbeae5;color:#97472e}.pattern-partial{background:#fff4dd;color:#78530e}.pattern-notestablished{background:#e6efeb;color:#22674b}tr[id]{scroll-margin-top:14px}tr:target td{background:#fff4dd}@media print{.pattern-status{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.badge.unrated{background:#e6efeb;color:#22674b}
+.bars{grid-template-columns:190px minmax(60px,1fr) auto}
+.score{color:var(--muted);font-size:13px}
+.track{background:repeating-linear-gradient(120deg,#e5ece9 0 4px,#f3f6f5 4px 8px)}
+main{overflow-wrap:anywhere}
+table{overflow-wrap:normal}
+td{overflow-wrap:break-word}
+th{overflow-wrap:normal}
+.pattern-status{min-width:7.5em}
+th:nth-child(3):not(:last-child){min-width:8.8em}
+@media screen and (max-width:650px){
+  table,tbody,tr,td{display:block;width:auto;overflow-wrap:anywhere}
+  table{font-size:14px}
+  thead{position:absolute;width:180px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  thead th{display:block;overflow-wrap:anywhere}
+  tr{border-bottom:1px solid var(--line);padding-bottom:8px}
+  td,td:first-child{width:auto;font-size:14px;border:0;padding:6px 12px}
+  td:first-child:not([colspan]){background:#eaf0ee;padding:10px 12px}
+  td:not(:first-child)::before{content:attr(data-label);font-size:12px;color:var(--muted);display:block}
+  td[colspan]{padding-top:12px}
+}
+@media print{.scroll{overflow:visible}table{table-layout:fixed}td,th{overflow-wrap:anywhere}}
+td:first-child{width:21%}
+td[colspan]{font-weight:400;color:var(--muted)}
+td a{display:inline-block}
+code{font-size:.92em}
+details{margin:14px 0}
+summary{cursor:pointer;color:#096661;font-weight:650}
+article{padding:12px 0;border-bottom:1px solid var(--line);break-inside:avoid}
+article:target{background:#fff4dd}
+article p{margin:4px 0}
+@media(max-width:650px){.bars{grid-template-columns:106px 1fr auto;gap:8px;font-size:13px}.score{font-size:11px}td:first-child{width:auto}th,td{padding:6px}h1{overflow-wrap:anywhere}}
+@media print{.scroll{overflow:visible}.metric,th,.track,.pattern-status{print-color-adjust:exact}th,td{padding:7px;font-size:12px}thead{display:table-header-group}footer{break-inside:avoid}}
+</style></head>
+<body><main><h1>[project] — Deslop executive summary</h1>
+<p class="headmeta">[application purpose] · Phase 1 · Review date: [date] · [revision]</p>
+<div class="card">
+<div class="muted">Overall engineering quality</div><div class="overall">[average]/10</div>
+<span class="badge unrated">[verdict] · [sum]/90</span>
+<div class="bars">
+<span>Ownership</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Simplicity</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Complexity</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Duplication</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Defensive programming</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Progressive disclosure</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Reuse</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Performance</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+<span>Testing</span><span aria-hidden="true" class="track"><span class="fill [colour]" style="width:[percent]%"></span></span><span class="score">[score]/10</span>
+</div><p class="small muted">Each lens is an engineering judgment out of 10. All nine count equally. Missing evidence (N/A) withholds any average that requires it.</p></div>
+<div class="metrics"><div class="metric"><strong>[files]</strong><span>Files in scope</span></div><div class="metric"><strong>[actions]</strong><span>Proposed cleanup actions</span></div><div class="metric"><strong>[stops]</strong><span>Deferred decisions</span></div></div>
+<p>[lead]</p><p class="small">[example and scope]</p>
+<p class="muted">[severity counts] · <a href="#register">Review all findings</a></p>
+<h2>Engineering findings and business consequences</h2><div class="scroll"><table><thead><tr><th scope="col">Engineering lens</th><th scope="col">Verdict</th><th scope="col">What it means for the business</th></tr></thead><tbody><tr><td data-label="Engineering lens">[lens]</td><td data-label="Verdict">[verdict]</td><td data-label="What it means for the business">[consequence] <a href="#evidence-1">P1-01</a></td></tr>
+</tbody></table></div>
+<h2>Observed adverse outcomes in change history</h2><div class="scroll"><table><thead><tr><th scope="col">Concern</th><th scope="col">Documented consequence</th><th scope="col">Evidence</th></tr></thead><tbody><tr><td colspan="3">The backlog documents a single review. It provides no history of incidents or corrective changes.</td></tr>
+</tbody></table></div>
+<h2>Measured performance and operational impact</h2><div class="scroll"><table><thead><tr><th scope="col">Operation</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Reduction</th></tr></thead><tbody><tr><td colspan="4">The run supplies no comparable before-and-after performance measurements.</td></tr>
+</tbody></table></div>
+<div class="callout"><strong>Build</strong> · [build result]<br><strong>Tests</strong> · [test result]</div>
+<h2>The economics of AI-driven rework</h2><div class="scroll"><table><thead><tr><th scope="col">Assumed consumption per corrective change</th><th scope="col">Moderate</th><th scope="col">Heavy</th></tr></thead><tbody><tr><td colspan="3">No usage, rates or corrective effort were supplied. A rework budget cannot be inferred from the action count.</td></tr>
+</tbody></table></div>
+<h2>Cross-lens anti-pattern assessment</h2><div class="scroll"><table><thead><tr><th scope="col">Anti-pattern</th><th scope="col">Assessment</th><th scope="col">Finding</th></tr></thead><tbody><tr><td data-label="Anti-pattern">[pattern]</td><td data-label="Assessment"><span class="pattern-status pattern-confirmed">Confirmed</span></td><td data-label="Finding">[assessment] <a href="#evidence-1">P1-01</a></td></tr>
+</tbody></table></div>
+<h2>Final business verdict</h2><div class="scroll"><table class="outcomes"><thead><tr><th scope="col">Business outcome</th><th scope="col">Contributing engineering lenses (score / 10)</th><th scope="col">Derived score</th><th scope="col">Verdict and evidence context</th></tr></thead><tbody><tr><td data-label="Business outcome">Reliability</td><td data-label="Contributing engineering lenses (score / 10)">Ownership [score], Complexity [score], Duplication [score], Defensive programming [score], Testing [score]</td><td data-label="Derived score">[sum]/[count] = [average]/10</td><td data-label="Verdict and evidence context"><strong>[verdict].</strong> [outcome explanation and relevant links] </td></tr>
+<tr><td data-label="Business outcome">Maintainability</td><td data-label="Contributing engineering lenses (score / 10)">Ownership [score], Simplicity [score], Complexity [score], Duplication [score], Progressive disclosure [score], Reuse [score]</td><td data-label="Derived score">[sum]/[count] = [average]/10</td><td data-label="Verdict and evidence context"><strong>[verdict].</strong> [outcome explanation and relevant links] </td></tr>
+<tr><td data-label="Business outcome">Operational efficiency</td><td data-label="Contributing engineering lenses (score / 10)">Performance [score]</td><td data-label="Derived score">[sum]/[count] = [average]/10</td><td data-label="Verdict and evidence context"><strong>[verdict].</strong> [outcome explanation and relevant links] </td></tr>
+<tr><td data-label="Business outcome">Ease of future development</td><td data-label="Contributing engineering lenses (score / 10)">Simplicity [score], Progressive disclosure [score], Reuse [score], Testing [score]</td><td data-label="Derived score">[sum]/[count] = [average]/10</td><td data-label="Verdict and evidence context"><strong>[verdict].</strong> [outcome explanation and relevant links] </td></tr>
+</tbody></table></div>
+<p class="small muted">These scores describe engineering foundations. Production outcomes were not measured.</p>
+<div class="takeaway"><strong>[priority]</strong><p>[next step and behavior to protect]</p></div>
+<details id="register"><summary>Evidence register · [actions] actions and [stops] deferred decisions</summary>
+<article id="evidence-1"><strong>P1-01 · [severity] · [lenses]</strong><p>[action and benefit]</p><p class="small">[owner] · [file:lines and dependencies]</p></article>
+<article id="evidence-2"><strong>STOP-01 · Deferred · [lenses]</strong><p>[file:lines and verbatim reasons]</p></article>
+<p>[exclusions]</p></details><footer class="small muted"><strong>Scope and limitations.</strong> This summary covers the saved Phase 1 review. Proposed changes have not been verified as implemented. Deferred decisions require separate review.</footer></main>
+<script>
+const register = document.getElementById('register');
+function reveal() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target && register.contains(target)) {
+    register.open = true;
+    target.scrollIntoView();
+  }
+}
+window.addEventListener('hashchange', reveal);
+document.querySelectorAll('a[href^="#"]').forEach(link => {
+  link.addEventListener('click', () => { register.open = true; });
+});
+reveal();
+let wasOpen;
+window.addEventListener('beforeprint', () => {wasOpen = register.open; register.open = true});
+window.addEventListener('afterprint', () => {register.open = wasOpen});
+</script></body></html>

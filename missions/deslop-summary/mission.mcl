@@ -1,0 +1,13 @@
+mission DotnetDeslop(path) = {
+    LoadSkills
+    -> ReadCheckout
+    -> RunBaseline
+    -> parallel {
+        CSharpIdiom using idiom
+        OwnershipReview using ownership
+        CodeStyleReview using style
+    }
+    -> StructureBacklog using default
+}
+
+output(DotnetDeslop)

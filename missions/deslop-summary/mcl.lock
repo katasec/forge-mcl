@@ -1,0 +1,30 @@
+version: 1
+experts:
+  CodeStyleReview:
+    source: experts
+    path: experts/CodeStyleReview/expert.md
+    hash: 9f185177b941a20a30af35a0d2099c6aa34d7dc48b04419851136a6674919fda
+  CSharpIdiom:
+    source: experts
+    path: experts/CSharpIdiom/expert.md
+    hash: c04eeaca078d8241caa306f7905421c567aedae93b546182a32dd92219e6bed2
+  LoadSkills:
+    source: experts
+    path: experts/LoadSkills/expert.md
+    hash: 4c0058d9180fc49e16913c9c1b344c56626eab96019cddb23246f712e1e91763
+  OwnershipReview:
+    source: experts
+    path: experts/OwnershipReview/expert.md
+    hash: 7bc8a823f1b51be6315a0fcb690bd16e6e101f256c2e958d47d99138297f0f64
+  ReadCheckout:
+    source: experts
+    path: experts/ReadCheckout/expert.md
+    hash: 309b705b2f9295a1bf347e6a980c431e44276a019812c499456c12430b1aab99
+  RunBaseline:
+    source: experts
+    path: experts/RunBaseline/expert.md
+    hash: 48889eb50f86528e6fd75845789dad46e0c1aba77aa2ede8cb36ff6a92e92255
+  StructureBacklog:
+    source: experts
+    path: experts/StructureBacklog/expert.md
+    hash: 841e3a6cf4932658ca28bfec983d1b587598f1105a6dfdb518a9785ada07036a
