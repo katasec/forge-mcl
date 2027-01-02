@@ -1,0 +1,30 @@
+[package]
+assets = [
+    "experts/LoadSkills/load_skills.py",
+    "experts/ReadCheckout/checkout.pyz",
+    "experts/RunBaseline/baseline.py",
+]
+
+[providers.default]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.3-astra"
+effort = "high"
+
+[providers.idiom]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[providers.ownership]
+provider = "cli"
+cli = "codex"
+model = "gpt-6.3-astra"
+effort = "medium"
+
+[providers.style]
+provider = "cli"
+cli = "codex"
+model = "gpt-6-luna"
+effort = "medium"

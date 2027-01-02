@@ -1,0 +1,353 @@
+DESLOP - ORIGINAL ENGINEERING QUALITY SCORING RUBRIC
+===================================================
+
+1. SCORING METHODOLOGY
+
+Assess each of the nine engineering lenses independently.
+
+Assign each lens an integer score between 0 and 10,
+supported by specific observed strengths and deficiencies.
+
+Higher scores indicate better engineering quality.
+
+The individual lens scores are evidence-led engineering
+judgements. There is no predefined mathematical conversion
+from diagnostic counts, complexity measurements or other
+metrics into individual lens scores.
+
+Do not invent such a conversion retrospectively.
+
+
+2. THE NINE ENGINEERING LENSES
+
+1. OWNERSHIP
+   Assess whether there is one authoritative owner for each
+   business rule, state transition, persistence boundary
+   and lifecycle.
+
+   Determine whether responsibilities are appropriately
+   delegated to existing application capabilities,
+   abstractions, the language, runtime and libraries,
+   rather than bypassed or reimplemented.
+
+2. SIMPLICITY
+   Assess whether the solution is the smallest understandable
+   design that fulfils the requirement.
+
+   Examine unnecessary abstractions, indirection, dead
+   paths, long responsibilities and accidental state.
+
+   Do not equate fewer lines of code with simplicity.
+
+3. COMPLEXITY
+   Assess function-level cyclomatic complexity, branching,
+   hotspots and their historical progression.
+
+   Also examine dependency coupling, circular dependencies
+   and system-level complexity.
+
+   Existing cyclomatic complexity thresholds:
+     0-10  : Acceptable target
+     11-15 : Review required
+     >15   : Refactoring threshold breached
+
+   These thresholds provide evidence for the lens score.
+   They do not mechanically determine the score.
+
+4. DUPLICATION
+   Assess redundant code paths, repeated business rules,
+   parallel implementations, repeated conditions and
+   unnecessary repeated calculations.
+
+   Distinguish legitimate independent contract checks
+   from duplicated responsibilities.
+
+5. DEFENSIVE PROGRAMMING
+   Assess validation, typed errors, transactional correctness,
+   retries, idempotency, concurrency and recovery against
+   credible failure modes.
+
+   Identify redundant checks, silent failures, optimistic
+   assumptions, excessive fallbacks and defensive code
+   that masks ownership defects.
+
+   Preserve legitimate safeguards at actual trust boundaries.
+
+6. PROGRESSIVE DISCLOSURE
+   Assess how easily humans and AI agents can discover
+   the relevant responsibilities and implementation details.
+
+   Examine capability-oriented modules, focused contracts,
+   named handlers, bounded context and discoverable
+   dependencies.
+
+7. REUSE
+   Assess appropriate reuse of shared business rules,
+   platform functionality, libraries, common utilities
+   and generated contracts.
+
+   Avoid forced abstraction merely to remove similar syntax.
+
+8. PERFORMANCE
+   Assess repeated work, I/O, memory use, algorithmic scaling,
+   unnecessary dispatch, caching and allocation.
+
+   Prefer measured evidence over speculative performance
+   or cost assertions.
+
+9. TESTING
+   Assess coverage of important behavior and invariants,
+   independent expectations, boundary conditions, error
+   handling, recovery and regression detection.
+
+   Use mutation testing or historical regression replay
+   where feasible.
+
+   Test counts and coverage percentages alone are
+   insufficient evidence of quality.
+
+
+3. INDIVIDUAL LENS SCORING CRITERIA
+
+Score       Interpretation
+----------- -----------------------------------
+0-4         Weak / material deficiencies
+5-6         Needs improvement
+7           Generally good
+8-9         Strong
+10          Exceptional
+
+The original rubric did not define distinct criteria for
+every individual integer between 0 and 10.
+
+For example, the difference between a score of 5 and 6
+was determined through engineering judgement, supported
+by the observed evidence.
+
+Do not represent these scores as objectively calibrated
+measurements.
+
+
+4. WEIGHTINGS
+
+All nine engineering lenses have equal weighting.
+
+Lens                     Weight
+------------------------ ----------------------
+Ownership                1/9 (11.11...%)
+Simplicity               1/9 (11.11...%)
+Complexity               1/9 (11.11...%)
+Duplication              1/9 (11.11...%)
+Defensive programming    1/9 (11.11...%)
+Progressive disclosure   1/9 (11.11...%)
+Reuse                    1/9 (11.11...%)
+Performance              1/9 (11.11...%)
+Testing                  1/9 (11.11...%)
+
+No additional weighting is applied based on language,
+application type, repository size or business domain.
+
+
+5. OVERALL ENGINEERING QUALITY SCORE
+
+Overall score = Sum of nine lens scores / 9
+
+Maximum combined score = 90
+
+Round half-up to one decimal place.
+
+Example:
+
+Combined lens scores = 66/90
+Overall score        = 66 / 9
+                     = 7.3/10
+
+Display both the combined numerator and the overall score.
+
+
+6. OVERALL SCORE INTERPRETATION
+
+Score         Verdict
+------------- --------------------
+0.0-4.9       Weak
+5.0-6.9       Needs improvement
+7.0-7.9       Generally good
+8.0-10.0      Strong
+
+
+7. SCORECARD COLOUR THRESHOLDS
+
+Individual lens score bars:
+
+0-4          RED
+5-7          AMBER
+8-10         GREEN
+
+Note that a score of 7 is classified as generally good
+but is displayed using an amber bar.
+
+These are the original presentation thresholds.
+
+
+8. DERIVED BUSINESS OUTCOME SCORES
+
+Business outcome scores must be derived exclusively from
+the underlying engineering lens scores.
+
+Do not independently assign subjective business scores.
+
+A. RELIABILITY
+
+   Reliability =
+     (Ownership
+      + Complexity
+      + Duplication
+      + Defensive programming
+      + Testing) / 5
+
+   Each contributing lens has a 20% weighting.
+
+
+B. MAINTAINABILITY
+
+   Maintainability =
+     (Ownership
+      + Simplicity
+      + Complexity
+      + Duplication
+      + Progressive disclosure
+      + Reuse) / 6
+
+   Each contributing lens has a 1/6 weighting.
+
+
+C. OPERATIONAL EFFICIENCY
+
+   Operational efficiency = Performance
+
+   Performance has a 100% weighting.
+
+
+D. EASE OF FUTURE DEVELOPMENT
+
+   Ease of future development =
+     (Simplicity
+      + Progressive disclosure
+      + Reuse
+      + Testing) / 4
+
+   Each contributing lens has a 25% weighting.
+
+
+9. BUSINESS OUTCOME INTERPRETATION
+
+Round each derived score half-up to one decimal place.
+
+Score         Verdict
+------------- --------------------
+0.0-4.9       Weak
+5.0-6.9       Needs improvement
+7.0-7.9       Generally good
+8.0-10.0      Strong
+
+For each outcome, display:
+
+- Contributing engineering lenses and their scores.
+- Numerical numerator and denominator.
+- Derived score out of 10.
+- Explicit verdict.
+- Expected business consequences supported by evidence.
+
+The outcomes describe the engineering foundations for
+business performance, not measured production reliability,
+customer satisfaction or actual financial performance.
+
+Do not average the four business outcomes into another
+overall score.
+
+
+10. HANDLING MISSING OR INSUFFICIENT EVIDENCE
+
+When evidence is genuinely insufficient to assess a lens:
+
+- Mark that lens N/A.
+- Do not assign an assumed score.
+- Do not assign zero simply because evidence is missing.
+- Do not silently redistribute the missing lens's weight.
+- Withhold the overall score if any of its required
+  lens scores are unavailable.
+- Withhold any derived business outcome that depends on
+  the unavailable lens.
+- Calculate other business outcomes normally when all
+  their contributing lens scores are available.
+- Explain the relevant evidence limitation.
+
+Distinguish missing evidence from demonstrated failure.
+
+
+11. EVIDENCE REQUIREMENTS
+
+Support each engineering score with appropriate evidence:
+
+- Source code and architectural analysis.
+- Deterministic static analysis.
+- Dependency graphs.
+- Complexity measurements.
+- Reproducible tests and regression checks.
+- Historical commits and pull requests.
+- Benchmarks and controlled runtime observations.
+- Independent engineering review where appropriate.
+
+Distinguish proven defects, historical defects,
+potential risks and reviewer inference.
+
+Do not score by popularity, marketing claims, repository
+size, AI authorship or test count alone.
+
+
+12. CROSS-LENS ANTI-PATTERNS
+
+Assess the following separately as a synthesis of the
+same engineering evidence:
+
+- Architectural accretion
+- Ownership bypass
+- Local optimisation
+- Test theatre
+- Symptom-driven remediation
+- Redundant coordination
+
+These are not additional scoring lenses.
+
+Do not apply additional numerical penalties for evidence
+already reflected in the nine engineering lens scores.
+
+
+13. IMPORTANT METHODOLOGICAL LIMITATION
+
+The original approach is semi-quantitative.
+
+Deterministic:
+- Underlying measurable engineering evidence.
+- Equal weighting of lens scores.
+- Overall score calculation.
+- Business outcome score calculations.
+- Rounding and interpretation thresholds.
+- Scorecard colour thresholds.
+
+Subjective:
+- Conversion of observed engineering evidence into
+  individual integer lens scores.
+- Evaluation of severity, architectural intent and
+  engineering trade-offs.
+
+There was no original per-lens mathematical scoring
+function, empirically calibrated weighting model or
+validated predictive relationship between engineering
+scores and business outcomes.
+
+The individual scores were evidence-led reviewer
+judgements. The subsequent calculations were deterministic.
+
+Do not retrospectively invent a more granular scoring
+rubric and claim it was the original methodology.
