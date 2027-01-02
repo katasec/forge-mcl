@@ -196,6 +196,7 @@ public class DurableMissionPackageValidatorTests
         Assert.True(DurableMissionPackageValidator.TryCreate(source, experts, [], out var package, out var reason), reason);
         Assert.True(DurableMissionPackageValidator.TryValidate(package!, out var validated, out reason), reason);
         Assert.Equal(expected, validated!.HasReachableAgent);
+        Assert.Equal<string>(expected ? ["Check", "Draft", "Reader"] : ["Check", "Draft"], validated.ReachableExpertNames);
         Assert.Equal(["default"], validated.ProviderProfileNames);
     }
 
@@ -427,7 +428,8 @@ public class DurableMissionPackageValidatorTests
         Assert.Contains("\"providerSelections\"", json);
         Assert.Equal(package.ProviderSelections, restored.ProviderSelections);
         Assert.True(DurableMissionPackageValidator.TryValidate(restored, out var validated, out reason), reason);
-        Assert.Equal(["audit", "default", "review"], validated!.ProviderProfileNames);
+        Assert.Equal(["Checker", "Reader"], validated!.ReachableExpertNames);
+        Assert.Equal(["audit", "default", "review"], validated.ProviderProfileNames);
         Assert.Equal(new DurableModelSelection("claude-cli", "review-model"), validated.SelectedProviders["review"]);
         Assert.False(validated.SelectedProviders.ContainsKey("Review"));
     }

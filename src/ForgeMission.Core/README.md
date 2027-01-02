@@ -63,6 +63,8 @@ flowchart LR
 - The asset executable bit is not part of the package hash: scripts run through their interpreter, so Forge carries no execute permission. The `Executable` field remains, ignored, only so Katasec.Forge.Client 0.15 still binds; Core 0.1.10 deletes it.
 - `ForgeTomlReader.TryReadDistribution` reads literal expert locators and package assets alongside provider and model fields. It skips hosted credentials and endpoints before evaluating values. Hosted model expressions use `env("MCL_MODEL", "literal fallback")`. `TryRead` reads the full local configuration. Package admission rejects authored MCL environment expressions and reserved credential/runtime names. Expert inputs are forwarded when present, and root parameters are required.
 - For `provider = "cli"`, both readers require a literal `cli` of `"claude"` or `"codex"` and a literal model identifier. Core pins `claude-cli` or `codex-cli` with that model. CLI profiles reject credentials and endpoints.
+- `ValidatedDurableMissionPackage.ReachableExpertNames` lists each resolved expert reachable
+  from the root once, in ordinal order. Each LLM step keeps its own provider selection.
 - `PipelineRunOptions.RecordModelCalls` waits for the rendered messages to be recorded before
   invoking the model and records the raw result before interpreting it. In Core 0.11.0,
   `HasReachableAgent` identifies packages with reachable LLM agents. Only those agent steps

@@ -90,9 +90,9 @@ public static class DurableMissionPackageValidator
             ValidateSemantics(package, ast);
             ValidateAssets(package, experts);
             var names = DurableMissionInputPolicy.AdmittedNames(ast, experts, package.RootMissionName);
-            var llmSteps = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
-                .Where(step => experts.TryGetValue(step.ExpertName, out var expert) && expert.Kind == ExpertKinds.Llm)
-                .ToArray();
+            var reachableSteps = DurableMissionInputPolicy.ReachableSteps(ast, package.RootMissionName)
+                .Where(step => experts.ContainsKey(step.ExpertName)).ToArray();
+            var llmSteps = reachableSteps.Where(step => experts[step.ExpertName].Kind == ExpertKinds.Llm).ToArray();
             var profiles = llmSteps.Select(step => step.Using ?? DefaultProviderProfile)
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (providers is not null)
@@ -102,6 +102,8 @@ public static class DurableMissionPackageValidator
             }
             validated = new(package, ast, experts, names, profiles)
             {
+                ReachableExpertNames = reachableSteps.Select(step => step.ExpertName)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
                 SelectedProviders = BindSelections(package, profiles),
                 HasReachableAgent = llmSteps.Any(step => experts[step.ExpertName].IsAgent),
             };
@@ -431,6 +433,7 @@ public sealed record DurableModelSelection(string Provider, string Model)
 public sealed record ValidatedDurableMissionPackage(DurableMissionPackageInput Input, MclProgram Ast,
     Dictionary<string, ExpertDefinition> Experts, IReadOnlyList<string> AdmittedInputNames, IReadOnlyList<string> ProviderProfileNames)
 {
+    public IReadOnlyList<string> ReachableExpertNames { get; internal init; } = [];
     public bool HasReachableAgent { get; internal init; }
     public IReadOnlyDictionary<string, DurableModelSelection> SelectedProviders { get; internal init; } =
         ReadOnlyDictionary<string, DurableModelSelection>.Empty;
