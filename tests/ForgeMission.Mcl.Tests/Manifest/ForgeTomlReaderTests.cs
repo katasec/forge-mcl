@@ -63,6 +63,7 @@ public class ForgeTomlReaderTests : IDisposable
             var result = ForgeTomlReader.TryReadDistribution(path)!;
             Assert.Equal("ghcr.io/example/reader@1", result.Experts["Reader"]);
             Assert.Equal(["experts/Reader/read.py", "models/identity.onnx"], result.Package.Assets);
+            Assert.True(result.Package.HasExplicitAssets);
             Assert.Empty(result.Providers);
             Assert.Empty(result.Capabilities.Artifacts.Inputs);
             Assert.Equal("process", result.Execution.Backend);
@@ -233,9 +234,30 @@ public class ForgeTomlReaderTests : IDisposable
     public void Full_reader_also_reads_literal_package_assets()
     {
         var path = WriteTempManifest("[package]\nassets = [\"script.py\"]");
-        try { Assert.Equal(["script.py"], ForgeTomlReader.TryRead(path)!.Package.Assets); }
+        try
+        {
+            var package = ForgeTomlReader.TryRead(path)!.Package;
+            Assert.Equal(["script.py"], package.Assets);
+            Assert.True(package.HasExplicitAssets);
+        }
         finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
     }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("[package]", false)]
+    [InlineData("[package]\nassets = []", true)]
+    public void Both_readers_distinguish_an_absent_asset_list_from_an_explicit_empty_list(string toml, bool hasExplicitAssets)
+    {
+        var path = WriteTempManifest(toml);
+
+        foreach (var manifest in new[] { ForgeTomlReader.TryRead(path), ForgeTomlReader.TryReadDistribution(path) })
+        {
+            Assert.Empty(manifest!.Package.Assets);
+            Assert.Equal(hasExplicitAssets, manifest.Package.HasExplicitAssets);
+        }
+    }
+
     // Write a forge.toml to a temp dir next to a fake mission.mcl and return the mission path.
     private string WriteTempManifest(string toml)
     {

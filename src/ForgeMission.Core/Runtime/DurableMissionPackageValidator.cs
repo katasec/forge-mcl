@@ -353,18 +353,18 @@ public static class DurableMissionPackageValidator
 
     private static void ValidateAssets(DurableMissionPackageInput package, Dictionary<string, ExpertDefinition> experts)
     {
-        var files = RegisterFixedPaths(experts);
+        var files = GetFixedAssetPaths(experts.Keys);
         var assets = package.Assets ?? [];
         foreach (var asset in assets)
             AdmitAsset(asset, files);
         RequireOnnxModelAssets(experts, assets);
     }
 
-    // The package's own files and expert markdown paths, which no asset may collide with.
-    private static HashSet<string> RegisterFixedPaths(Dictionary<string, ExpertDefinition> experts)
+    /// <summary>Gets the package's own files and expert markdown paths, which no asset may collide with.</summary>
+    public static HashSet<string> GetFixedAssetPaths(IEnumerable<string> expertNames)
     {
         var files = new HashSet<string>(["mission.mcl", "mcl.lock", ForgeTomlReader.FileName], StringComparer.OrdinalIgnoreCase);
-        foreach (var name in experts.Keys)
+        foreach (var name in expertNames)
             if (!files.Add($"experts/{name}/expert.md")) throw new InvalidOperationException("Expert paths collide.");
         return files;
     }
