@@ -59,7 +59,7 @@ public sealed class ProviderProfile
         _ => null,
     };
 
-    internal static bool ValidCliModel(string? model) => model is { Length: > 0 and <= 128 }
+    public static bool ValidCliModel(string? model) => model is { Length: > 0 and <= 128 }
         && char.IsAsciiLetterOrDigit(model[0])
         && model.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 

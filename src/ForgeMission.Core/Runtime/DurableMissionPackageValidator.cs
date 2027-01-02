@@ -173,29 +173,12 @@ public static class DurableMissionPackageValidator
     }
 
     public static bool TryValidateInputNames(ValidatedDurableMissionPackage package,
-        IReadOnlyCollection<string> names, out string? reason)
-    {
-        reason = null;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var name in names)
-        {
-            if (!DurableMissionInputPolicy.IsIdentifier(name) || ContextKeys.IsReserved(name)
-                || !seen.Add(name) || !package.AdmittedInputNames.Contains(name, StringComparer.Ordinal))
-            {
-                reason = $"Input name '{name}' is invalid, reserved, duplicated or undeclared.";
-                return false;
-            }
-        }
-
-        var root = package.Ast.Missions.First();
-        if (root.Params.Any(parameter => !seen.Contains(parameter)))
-        {
-            reason = "All root mission parameters must be supplied explicitly.";
-            return false;
-        }
-
-        return true;
-    }
+        IReadOnlyCollection<string> names, out string? reason) =>
+        DurableMissionInputPolicy.TryValidateInputNames(
+            requiredNames: package.Ast.Missions.First().Params,
+            admittedNames: package.AdmittedInputNames,
+            suppliedNames: names,
+            out reason);
 
     public static string ComputeHash(DurableMissionPackageInput package)
     {

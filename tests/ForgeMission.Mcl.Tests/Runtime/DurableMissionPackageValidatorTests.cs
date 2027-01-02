@@ -82,6 +82,26 @@ public class DurableMissionPackageValidatorTests
     }
 
     [Theory]
+    [InlineData(new[] { "message", "source_file" }, null)]
+    [InlineData(new[] { "message" }, null)]
+    [InlineData(new[] { "source_file" }, "All root mission parameters must be supplied explicitly.")]
+    [InlineData(new[] { "message", "output" }, "Input name 'output' is invalid, reserved, duplicated or undeclared.")]
+    [InlineData(new[] { "message", "invalid-name" }, "Input name 'invalid-name' is invalid, reserved, duplicated or undeclared.")]
+    [InlineData(new[] { "message", "message" }, "Input name 'message' is invalid, reserved, duplicated or undeclared.")]
+    [InlineData(new[] { "message", "Source_file" }, "Input name 'Source_file' is invalid, reserved, duplicated or undeclared.")]
+    public void Declared_input_names_use_the_package_policy(string[] names, string? expectedReason)
+    {
+        var valid = DurableMissionInputPolicy.TryValidateInputNames(
+            requiredNames: ["message"],
+            admittedNames: ["message", "source_file", "output", "invalid-name"],
+            suppliedNames: names,
+            out var reason);
+
+        Assert.Equal(expectedReason is null, valid);
+        Assert.Equal(expectedReason, reason);
+    }
+
+    [Theory]
     [InlineData("../script.py")]
     [InlineData("/script.py")]
     [InlineData("x\\script.py")]
