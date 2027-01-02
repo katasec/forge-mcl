@@ -14,7 +14,7 @@ public static class DurableMissionInputPolicy
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in suppliedNames)
         {
-            if (!IsIdentifier(name) || ContextKeys.IsReserved(name)
+            if (!IsValidInputName(name)
                 || !seen.Add(name) || !admittedNames.Contains(name, StringComparer.Ordinal))
             {
                 reason = $"Input name '{name}' is invalid, reserved, duplicated or undeclared.";
@@ -38,7 +38,7 @@ public static class DurableMissionInputPolicy
         return (root?.Params ?? []).Concat(ReachableSteps(ast, rootName)
                 .Where(step => experts.ContainsKey(step.ExpertName))
                 .SelectMany(step => (experts[step.ExpertName].InputKeys ?? []).Select(field => field.Key)))
-            .Where(name => IsIdentifier(name) && !ContextKeys.IsReserved(name))
+            .Where(IsValidInputName)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }
 
@@ -58,6 +58,9 @@ public static class DurableMissionInputPolicy
             }
         }
     }
+
+    /// <summary>Checks identifier syntax and excludes names reserved by the runtime.</summary>
+    public static bool IsValidInputName(string name) => IsIdentifier(name) && !ContextKeys.IsReserved(name);
 
     /// <summary>The input-name rule: an ASCII letter, then ASCII letters, digits or '_'. ForgeAPI
     /// applies the same rule to an upload's input name.</summary>
