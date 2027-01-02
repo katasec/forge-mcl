@@ -63,7 +63,11 @@ flowchart LR
 - `ForgeTomlReader.TryReadDistribution` reads literal expert locators and package assets alongside provider and model fields. It skips hosted credentials and endpoints before evaluating values. Hosted model expressions use `env("MCL_MODEL", "literal fallback")`. `TryRead` reads the full local configuration. Package admission rejects authored MCL environment expressions and reserved credential/runtime names. Expert inputs are forwarded when present, and root parameters are required.
 - For `provider = "cli"`, both readers require a literal `cli` of `"claude"` or `"codex"` and a literal model identifier. Core pins `claude-cli` or `codex-cli` with that model. CLI profiles reject credentials and endpoints.
 - `PipelineRunOptions.RecordModelCalls` waits for the rendered messages to be recorded before
-  invoking the model and records the raw result before interpreting it. Generic tool declarations
+  invoking the model and records the raw result before interpreting it. In Core 0.11.0,
+  `HasReachableAgent` identifies packages with reachable LLM agents. Only those agent steps
+  receive `DirectExpertRunner.RecordedAgentTools`. The adapter handles calls within the step.
+  An `IReadOnlyFileProvider` advertises only Read and receives the typed request after authorization.
+  Generic tool declarations
   and checkpoints reserve the retired `ClientInference` name.
 - `TryCreate` writes format 1 with the existing singular provider and model selection for one declared reachable LLM profile. With zero reachable LLM profiles or an undeclared singleton, format 1 carries no selection. Two or more reachable LLM profiles require a subscription CLI declaration for each name. Format 2 pins those named provider and model pairs in ordinal order and includes them in the hash. Effort stays local.
 - Root-tool checkpoints derive admitted names from root parameters/reachable expert inputs and retain only those values. Inner format 3 checks that set and the complete execution-semantic fingerprint before replay; envelope 1 remains. Old inner formats are refused. Scratch roots and `ExpertDirectory` do not affect identity; completed side effects replay from the log. Opaque authored text is never rewritten for paths.

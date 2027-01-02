@@ -8,6 +8,9 @@ namespace ForgeMission.Core.Adapters;
 
 public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
 {
+    // The recorded adapter handles these tools within one model step, without a pipeline pause.
+    public IReadOnlyList<AITool>? RecordedAgentTools { get; init; }
+
     public async Task<StepEnvelope> RunAsync(
         ExpertDefinition expert,
         Dictionary<string, object> context,
@@ -60,7 +63,10 @@ public class DirectExpertRunner(IChatClient chatClient) : IExpertRunner
         try
         {
             ct.ThrowIfCancellationRequested();
-            text = (await GetResponseAsync(messages, null, ct)).Text;
+            var options = expert.IsAgent && RecordedAgentTools is { Count: > 0 } tools
+                ? new ChatOptions { Tools = [.. tools] }
+                : null;
+            text = (await GetResponseAsync(messages, options, ct)).Text;
             if (string.IsNullOrWhiteSpace(text))
                 throw new ModelInvocationException(ModelInvocationException.NoReply);
         }

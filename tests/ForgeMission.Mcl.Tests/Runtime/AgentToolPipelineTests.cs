@@ -229,6 +229,38 @@ public sealed class AgentToolPipelineTests
     private static List<AITool> ClientTools() =>
         [AIFunctionFactory.Create((string file_path) => "", "Read", "Reads a file")];
 
+    [Theory]
+    [InlineData("read")]
+    [InlineData("empty")]
+    [InlineData("absent")]
+    public async Task Recording_offers_tools_only_to_agents(string declarations)
+    {
+        var client = new ScriptedPipelineClient(_ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "answer")));
+        var runner = new DirectExpertRunner(client)
+        {
+            RecordedAgentTools = declarations switch { "read" => [AgentToolDeclarations.Read], "empty" => [], _ => null },
+        };
+        var experts = Experts();
+        experts["Verify"] = experts["Verify"] with { Role = "judge" };
+        var events = new List<PipelineTraceEvent>();
+        var options = new PipelineRunOptions("Task", new Dictionary<string, string> { ["goal"] = "hello" },
+            OnTrace: (fact, _) => { events.Add(fact); return Task.CompletedTask; }) { RecordModelCalls = true };
+
+        var result = await new PipelineRunner(runner).RunAsync(Ast, experts, options);
+
+        Assert.Equal(MissionStatus.Pass, result.Status);
+        Assert.Null(result.Pause);
+        Assert.Equal(3, client.Calls.Count);
+        Assert.Null(client.Calls[0].Options);
+        Assert.Null(client.Calls[2].Options);
+        if (declarations == "read")
+            Assert.Same(AgentToolDeclarations.Read, Assert.Single(client.Calls[1].Options!.Tools!));
+        else
+            Assert.Null(client.Calls[1].Options);
+        Assert.Equal(["Enrich", "Respond", "Verify"], events.OfType<PipelineModelRequested>().Select(f => f.ExpertName));
+        Assert.Equal(["Enrich", "Respond", "Verify"], events.OfType<PipelineModelSucceeded>().Select(f => f.ExpertName));
+    }
+
     [Fact]
     public async Task Generic_tools_cannot_declare_or_call_the_retired_inference_name()
     {

@@ -56,6 +56,52 @@ public sealed class CapabilityDispatcherTests
         new WriteFileCapabilityRequest("notes.txt", "x"),
     ];
 
+    [Theory]
+    [InlineData(AuthorizationOutcome.AutoDenied, false)]
+    [InlineData(AuthorizationOutcome.RequiresUserConfirmation, false)]
+    [InlineData(AuthorizationOutcome.AutoApproved, true)]
+    public async Task ReadOnly_provider_only_receives_authorized_reads(AuthorizationOutcome outcome, bool allowed)
+    {
+        var reader = new RecordingReader();
+        var auditLog = new InMemoryCapabilityAuditLog();
+        var dispatcher = new CapabilityDispatcher(new CapabilityRegistry([reader]),
+            new FixedOutcomeAuthorizer(outcome), auditLog);
+        var request = new ReadFileCapabilityRequest("notes.txt", 2, 3);
+        using var cancellation = new CancellationTokenSource();
+
+        var result = await dispatcher.DispatchAsync("file", request, cancellation.Token);
+
+        Assert.Equal(!allowed, result.IsError);
+        if (allowed)
+        {
+            Assert.Equal((request, cancellation.Token), Assert.Single(reader.Calls));
+            Assert.Equal("read result", result.Content);
+        }
+        else
+            Assert.Empty(reader.Calls);
+        var audit = Assert.Single(auditLog.Records);
+        Assert.Equal(outcome, audit.Outcome);
+        Assert.Equal(allowed, audit.ProviderInvoked);
+        Assert.Equal(allowed, audit.Succeeded);
+    }
+
+    [Fact]
+    public async Task ReadOnly_provider_exposes_only_read()
+    {
+        var reader = new RecordingReader();
+        var capabilities = new CapabilityRegistry([reader]);
+        var auditLog = new InMemoryCapabilityAuditLog();
+        var dispatcher = new CapabilityDispatcher(capabilities,
+            new FixedOutcomeAuthorizer(AuthorizationOutcome.AutoApproved), auditLog);
+
+        Assert.Same(AgentToolDeclarations.Read, Assert.Single(capabilities.ToolDeclarations));
+        Assert.True((await dispatcher.DispatchAsync("file", new EditFileCapabilityRequest("a", "x", "y", false), default)).IsError);
+        Assert.True((await dispatcher.DispatchAsync("file", new WriteFileCapabilityRequest("a", "x"), default)).IsError);
+        Assert.True((await dispatcher.DispatchAsync("terminal", new ExecuteTerminalCapabilityRequest("echo"), default)).IsError);
+        Assert.Empty(reader.Calls);
+        Assert.All(auditLog.Records, audit => Assert.False(audit.ProviderInvoked));
+    }
+
     [Fact]
     public async Task DefaultPolicy_RequestInvokesProvider_AndIsAudited()
     {
@@ -116,6 +162,18 @@ public sealed class CapabilityDispatcherTests
         {
             InvocationCount++;
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class RecordingReader : IReadOnlyFileProvider
+    {
+        public string CapabilityName => "file";
+        public List<(ReadFileCapabilityRequest, CancellationToken)> Calls { get; } = [];
+
+        public Task<ToolExecutionResult> ReadAsync(ReadFileCapabilityRequest request, CancellationToken ct)
+        {
+            Calls.Add((request, ct));
+            return Task.FromResult(new ToolExecutionResult("read result"));
         }
     }
 
