@@ -1,22 +1,32 @@
-"""Exercise the packaged Python step with an isolated home directory."""
+"""Exercise the relocated skill loader with an isolated home directory."""
 
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 
-LOADER = Path(__file__).resolve().parents[1] / "experts/LoadSkills/load_skills.py"
+EXPERTS = Path(__file__).resolve().parents[1] / "experts"
 
 
 class SkillPrerequisites(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)
+        root = Path(temp.name)
+        self.home = root / "home"
+        experts = root / "relocated mission" / "experts"
+        self.loader = experts / "LoadSkills/load_skills.py"
+        self.loader.parent.mkdir(parents=True)
+        shutil.copyfile(EXPERTS / "LoadSkills/load_skills.py", self.loader)
+        report = experts / "ReadCheckout"
+        report.mkdir()
+        for name in ("playbook.md", "report.md", "template.html"):
+            shutil.copyfile(EXPERTS / "ReadCheckout" / name, report / name)
         self.files = {}
         for root, name in [(".agents", "csharp-expert"), (".codex", "csharp-refactoring"),
                            (".claude", "dotnet-aot-compat")]:
@@ -27,8 +37,8 @@ class SkillPrerequisites(unittest.TestCase):
 
     def load(self):
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
-        return subprocess.run([sys.executable, str(LOADER)], input=b'{"repo":"example"}',
-                              capture_output=True, env=env)
+        return subprocess.run([sys.executable, str(self.loader)], input=b'{"repo":"example"}',
+                              capture_output=True, cwd=self.home, env=env)
 
     def test_installed_skills_and_search_order(self):
         duplicate = self.home / ".codex/skills/csharp-expert/SKILL.md"
@@ -36,10 +46,14 @@ class SkillPrerequisites(unittest.TestCase):
         duplicate.write_text("lower priority")
         result = self.load()
         self.assertEqual(result.returncode, 0, result.stderr)
+        report = EXPERTS / "ReadCheckout"
         self.assertEqual(json.loads(result.stdout), {
             "csharp_expert": "csharp-expert ✓\r\n",
             "csharp_refactoring": "csharp-refactoring ✓\r\n",
             "dotnet_aot_compat": "dotnet-aot-compat ✓\r\n",
+            "playbook": (report / "playbook.md").read_text(encoding="utf-8"),
+            "report_template": (report / "report.md").read_text(encoding="utf-8")
+                + (report / "template.html").read_text(encoding="utf-8"),
         })
 
     def test_missing_skill_stops_without_partial_output(self):

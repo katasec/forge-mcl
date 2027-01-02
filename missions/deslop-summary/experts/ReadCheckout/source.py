@@ -5,7 +5,6 @@ import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
-from zipfile import BadZipFile, ZipFile
 
 
 REFERENCES = (
@@ -71,13 +70,10 @@ def collect(path):
     directory = selected if selected.is_dir() else selected.parent
     root = Path(git(directory, "rev-parse", "--show-toplevel").rstrip("\n")).resolve()
     scope = selected.relative_to(root).as_posix()
-    with ZipFile(sys.argv[0]) as bundle:
-        resources = json.loads(bundle.read("resources.json"))
-    return {"repo": str(root), "scope": scope, "evidence": snapshot(root, scope, resources),
-            "playbook": resources["playbook"], "report_template": resources["report_template"]}
+    return {"repo": str(root), "scope": scope, "evidence": snapshot(root, scope)}
 
 
-def snapshot(root, scope, resources):
+def snapshot(root, scope):
     target = PurePosixPath(scope)
     revision = git(root, "rev-parse", "HEAD").strip()
     paths = sorted({PurePosixPath(p) for p in git(root, "ls-files", "-z").split("\0") if p},
@@ -110,8 +106,9 @@ def snapshot(root, scope, resources):
     docs.sort(key=lambda p: p.name == ".editorconfig")
     for name in docs + source + tests:
         parts.append(read_source(root, name))
+    references = Path(__file__).resolve().parent
     for name in REFERENCES:
-        parts.append(numbered("Review reference", name, resources[name]))
+        parts.append(numbered("Review reference", name, (references / name).read_text(encoding="utf-8")))
     parts.append("===== End snapshot =====")
     return "\n\n".join(parts)
 
@@ -120,5 +117,5 @@ if __name__ == "__main__":
     try:
         inputs = json.load(sys.stdin)
         print(json.dumps(collect(inputs["path"]), ensure_ascii=False))
-    except (ValueError, OSError, KeyError, BadZipFile) as error:
+    except (ValueError, OSError, KeyError) as error:
         raise SystemExit(f"Cannot prepare Phase 1 source. {error}") from None

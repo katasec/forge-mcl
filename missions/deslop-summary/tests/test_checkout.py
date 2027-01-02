@@ -1,9 +1,8 @@
-"""Exercise the collector using a different Git layout and only packaged assets."""
+"""Exercise a relocated collector with its four ordinary reference files."""
 
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -23,11 +22,13 @@ class CheckoutTests(unittest.TestCase):
         self.home.mkdir()
         self.repo = root / "Widget source"
         self.repo.mkdir()
-        package = root / "relocated mission"
-        for asset in re.findall(r'"(experts/ReadCheckout/[^"]+)"', (MISSION / "forge.toml").read_text()):
-            (package / asset).parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(MISSION / asset, package / asset)
-        self.script = package / "experts/ReadCheckout/checkout.pyz"
+        original = MISSION / "experts/ReadCheckout"
+        collector = root / "relocated mission/experts/ReadCheckout"
+        collector.mkdir(parents=True)
+        self.script = collector / "source.py"
+        shutil.copyfile(original / "source.py", self.script)
+        for folder in ("personas", "docs"):
+            shutil.copytree(original / folder, collector / folder)
         self.git("init", "-q")
         for file, text in {
             "lib/Widget Core/Widget.cs": "class Widget {\n    int café;\n}",
@@ -81,11 +82,12 @@ class CheckoutTests(unittest.TestCase):
             return result.stderr.decode()
         self.assertEqual(result.returncode, 0, result.stderr)
         result = json.loads(result.stdout)
+        self.assertEqual(set(result), {"repo", "scope", "evidence"})
         self.assertEqual(result["repo"], str(self.repo))
         self.assertEqual(result["scope"], Path(scope).as_posix())
         return result["evidence"]
 
-    def test_packaged_references_scope_and_callers(self):
+    def test_relocated_references_scope_and_callers(self):
         (self.repo / "lib/Widget Core/untracked.txt").write_text("untracked")
         text = self.collect("./lib/Widget Core/")
         self.assertIn("2|    int café;", text)

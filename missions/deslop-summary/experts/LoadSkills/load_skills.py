@@ -1,4 +1,4 @@
-"""Read the Phase 1 prerequisites from the same directories as Forge CLI."""
+"""Read the Phase 1 skills and report inputs before starting the review."""
 
 import json
 from pathlib import Path
@@ -24,4 +24,9 @@ def read_skill(home, name):
 
 if __name__ == "__main__":
     home = Path.home()
-    print(json.dumps({name.replace("-", "_"): read_skill(home, name) for name in REQUIRED}))
+    inputs = {name.replace("-", "_"): read_skill(home, name) for name in REQUIRED}
+    report = Path(__file__).resolve().parent.parent / "ReadCheckout"
+    inputs["playbook"] = (report / "playbook.md").read_text(encoding="utf-8")
+    inputs["report_template"] = "".join((report / name).read_text(encoding="utf-8")
+                                       for name in ("report.md", "template.html"))
+    print(json.dumps(inputs))

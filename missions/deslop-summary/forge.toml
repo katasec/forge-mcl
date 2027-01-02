@@ -1,10 +1,3 @@
-[package]
-assets = [
-    "experts/LoadSkills/load_skills.py",
-    "experts/ReadCheckout/checkout.pyz",
-    "experts/RunBaseline/baseline.py",
-]
-
 [providers.default]
 provider = "cli"
 cli = "codex"

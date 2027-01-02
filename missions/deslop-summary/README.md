@@ -4,8 +4,10 @@ Run the Phase 1 review of a .NET Git checkout, tracked directory or file. Pass o
 
 ```powershell
 $repo = (Resolve-Path ./my-repo).Path
-forge run ghcr.io/katasec/forge-mission-deslop-summary:0.1.0 $repo --project ./forge.project.json > ./Executive-Summary.html
+forge run ./missions/deslop-summary/mission.mcl $repo --project ./forge.project.json > ./Executive-Summary.html
 ```
+
+To run a published version, pass its OCI reference in place of `./missions/deslop-summary/mission.mcl`.
 
 Use PowerShell 7, Forge with a signed-in Codex CLI, Git, Python 3 and the target .NET SDK. The mission checks for the csharp-expert, csharp-refactoring and dotnet-aot-compat skills. The build and test commands run in the target checkout and can update its build artifacts. Directory reviews exclude bin and obj directories, ONNX models and tar, zip and pyz archives. Use an existing Forge project. Large checkouts require a provider context window that fits the numbered source snapshot.
 
@@ -15,5 +17,5 @@ The copied findings and reports directories contain historical examples. The mis
 
 ## Maintaining the mission
 
-Forge loads the collector, four review references, consolidation rules and HTML template from the checked-in checkout.pyz. After editing these resources under experts/ReadCheckout, rebuild the asset with `python3 scripts/package_checkout.py`. Run `forge init mission.mcl` after changing expert definitions. Neither step is needed to generate a report.
+Edit the collector and its four review references under `experts/ReadCheckout/`. The skill loader reads the playbook, report instructions and HTML template from that folder. Run `forge init mission.mcl` from this mission directory after changing expert definitions.
 
