@@ -1,8 +1,8 @@
 {
     "name": "forge-mcl",
     "displayName": "MCL — Mission Control Language",
-    "description": "Syntax highlighting for .mcl mission files",
-    "version": "0.1.0",
+    "description": "Syntax highlighting and Go to Definition for .mcl mission files",
+    "version": "0.2.0",
     "publisher": "forgelang",
     "engines": {
         "vscode": "^1.85.0"
@@ -15,6 +15,18 @@
         "url": "https://github.com/katasec/mission-control-language"
     },
     "license": "MIT",
+    "main": "./extension.js",
+    "files": [
+        "extension.js",
+        "language-configuration.json",
+        "syntaxes/**",
+        "node_modules/yaml/package.json",
+        "node_modules/yaml/LICENSE",
+        "node_modules/yaml/dist/**/*.js"
+    ],
+    "dependencies": {
+        "yaml": "2.9.1"
+    },
     "contributes": {
         "languages": [
             {
