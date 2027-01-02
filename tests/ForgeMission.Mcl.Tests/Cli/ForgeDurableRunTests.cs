@@ -52,8 +52,14 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         Assert.Equal("done\n", console.Out);
         Assert.Equal(declaration, await File.ReadAllBytesAsync(projectFile));
-        Assert.Equal(MissionHandsProfile.NoHands, host.Launch!.Profile);
-        Assert.Equal(new MissionModelSelection("codex-cli", TestSubscriptionCli.Model), host.Launch.Package!.Selection);
+        var history = Assert.IsType<LocalRunHistoryDefinition>(host.History);
+        Assert.Equal(MissionHandsProfile.NoHands, history.Profile);
+        Assert.Equal(Source, history.MissionSource);
+        Assert.Equal("Review", history.RootMissionName);
+        Assert.Equal(["task"], history.RequiredInputs);
+        Assert.Equal(new LocalRunExpert("Researcher", "llm", "task", "answer", true), Assert.Single(history.Experts));
+        Assert.Equal(new MissionProviderSelection("default", new MissionModelSelection("codex-cli", TestSubscriptionCli.Model)),
+            Assert.Single(history.ProviderSelections));
         Assert.Equal("/api/CreateMissionConversation", host.Requests[0]);
         Assert.DoesNotContain(host.Requests, route => route.Contains("Hands", StringComparison.Ordinal));
         Assert.DoesNotContain("/api/SubmitMissionTurn", host.Requests);
@@ -80,7 +86,7 @@ public sealed class ForgeDurableRunTests : IDisposable
         var exit = await InvokeRunTurnAsync(host, projectFile, verbose);
 
         Assert.Equal((0, "done\n"), (exit, console.Out));
-        Assert.Equal(MissionHandsProfile.ProjectWorkspace, host.Launch!.Profile);
+        Assert.Equal(MissionHandsProfile.ProjectWorkspace, host.History!.Profile);
         var reports = console.Error.Split('\n').Where(line => line.Contains("Hands Read", StringComparison.Ordinal));
         Assert.Equal(verbose ? ["Hands Read OK", "Hands Read DENIED"] : Array.Empty<string>(), reports);
         Assert.DoesNotContain("notes.txt", console.Error);
@@ -342,7 +348,7 @@ public sealed class ForgeDurableRunTests : IDisposable
         private long _sequence;
         private ConversationRunStatus _status = ConversationRunStatus.Queued;
 
-        public DurableMissionLaunch? Launch { get; private set; }
+        public LocalRunHistoryDefinition? History { get; private set; }
         public SubmitMissionTurnRequest? Submitted { get; private set; }
         public Guid? UploadedCommandId { get; private set; }
         public Guid ConversationId { get; private set; }
@@ -379,10 +385,10 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         private HttpResponseMessage Create(string body)
         {
-            var created = Read<CreateMissionConversationRequest>(body);
+            var created = JsonSerializer.Deserialize(body, ConversationContractsJsonContext.StrictLocalRun.CreateMissionConversationRequest)!;
             ConversationId = ConversationDeterministicIds.MissionConversation(created.CommandId);
-            Launch = created.Launch;
-            return Json(new CreateMissionConversationResponse(ConversationId, 0, created.Launch), HttpStatusCode.Created);
+            History = created.History;
+            return Json(new CreateMissionConversationResponse(ConversationId, 0), HttpStatusCode.Created);
         }
 
         private HttpResponseMessage Upload(HttpRequestMessage request, byte[] bytes)
@@ -458,7 +464,7 @@ public sealed class ForgeDurableRunTests : IDisposable
 
         private HttpResponseMessage Snapshot() => Json(new GetConversationResponse(new ConversationSnapshot(
             ConversationId, null, _sequence, _status, DateTimeOffset.UtcNow,
-            ConversationPurpose.MissionConversation, projectId, Launch)));
+            ConversationPurpose.MissionConversation, projectId, PinnedLaunch: null, History: History)));
 
         private static T Read<T>(string body) =>
             (T)JsonSerializer.Deserialize(body, typeof(T), ConversationContractsJsonContext.Default)!;
