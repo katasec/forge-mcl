@@ -21,7 +21,10 @@ public sealed class ForgeManifest
     public CapabilityConfig Capabilities { get; init; } = new();
 }
 
-public sealed record PackageConfig(IReadOnlyList<string> Assets);
+public sealed record PackageConfig(IReadOnlyList<string> Assets)
+{
+    public bool HasExplicitAssets { get; init; }
+}
 
 public sealed class ExecutionConfig
 {

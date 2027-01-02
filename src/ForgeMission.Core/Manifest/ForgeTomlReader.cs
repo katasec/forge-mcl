@@ -39,7 +39,7 @@ public static class ForgeTomlReader
             Providers = BuildProviders(rows.Profiles, distributionOnly, path),
             Execution = BuildExecution(rows.Execution, path),
             Capabilities = new CapabilityConfig { Artifacts = BuildArtifactCapabilities(rows.Inputs, rows.Modes, path) },
-            Package = new PackageConfig(rows.Assets),
+            Package = new PackageConfig(rows.Assets ?? []) { HasExplicitAssets = rows.Assets is not null },
         };
     }
 
@@ -226,7 +226,7 @@ public static class ForgeTomlReader
         internal Dictionary<string, string> Execution { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, Dictionary<string, TomlValue>> Inputs { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, Dictionary<string, TomlValue>> Modes { get; } = new(StringComparer.Ordinal);
-        internal IReadOnlyList<string> Assets { get; set; } = [];
+        internal IReadOnlyList<string>? Assets { get; set; }
     }
     // Parses "string value", env("VAR") or env("VAR", "default"), strips surrounding quotes.
     private static TomlValue ResolveValue(string raw, int lineNum, string path)
