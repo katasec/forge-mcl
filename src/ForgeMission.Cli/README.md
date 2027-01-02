@@ -85,7 +85,7 @@ flowchart LR
   Conversation Host keeps its history after the CLI exits. A missing project stops with the Client's one
   message naming `forge project create`. The final answer goes to stdout; diagnostics, the
   `--verbose` transcript and the conversation ID go to stderr.
-- Missions with LLM steps use one signed-in [Claude Code or Codex profile](../../README.md#use-a-signed-in-cli-for-a-tool-free-mission)
+- Missions with LLM steps use signed-in [Claude Code or Codex profiles](../../README.md#use-a-signed-in-cli-for-a-mission)
   with `provider = "cli"` in the mission's `forge.toml`. The Client checks sign-in before
   creating the conversation and uses the selected CLI for model calls.
 - **Named inputs:** `--input name=value` (text) and `--input name=@file` (one file; a folder is
@@ -102,8 +102,10 @@ flowchart LR
   refuses a missing skill before creating a hosted conversation. This uses the existing
   named-input transport. A registry mission that declares local skills must be checked
   out and invoked through its local mission file.
-- **Local execution:** Model calls use the `NoHands` profile. Supply model context as inputs.
-  A mission's `exec` steps run under the local user's permissions.
+- **Local execution:** A reachable LLM agent and declared project folders enable read-only
+  Hands by default. Relative reads start in the first folder. Other launches use `NoHands`.
+  With `--verbose`, stderr includes read statuses such as `Hands Read OK` and `Hands Read DENIED`
+  without paths or file data. A mission's `exec` steps run under the local user's permissions.
 - **Composition:** `Program` registers the commands; each command file wires existing owners. Provider and search behavior belong in
   [Chat Clients](../ForgeMission.ChatClients/README.md) and [Scout](../ForgeMission.Scout/README.md);
   OCI retrieval belongs in [Mission Registry](../ForgeMission.MissionRegistry/README.md).

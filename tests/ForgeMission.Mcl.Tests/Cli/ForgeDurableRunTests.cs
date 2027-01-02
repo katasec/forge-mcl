@@ -61,6 +61,34 @@ public sealed class ForgeDurableRunTests : IDisposable
             typeof(LocalRunStepSucceeded), typeof(LocalRunSucceeded)], host.Facts.Select(fact => fact.GetType()));
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Agent_read_statuses_appear_only_on_verbose_stderr(bool verbose)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake subscription CLI is a POSIX executable.");
+        const string reads = """
+            {"reads":[{"file_path":"notes.txt","offset":0,"limit":1},{"file_path":"../private.txt","offset":0,"limit":1}],"answer":""}
+            """;
+        var projectFile = await WriteProjectAsync("Review@1", ["source"],
+            reply: """{"reads":[],"answer":"done"}""", readRequest: reads);
+        await File.WriteAllTextAsync(Path.Combine(_home, "source", "notes.txt"), "private content");
+        await File.WriteAllTextAsync(Path.Combine(_home, "private.txt"), "outside content");
+        using var host = new RunHost(_projectId);
+        using var console = new ConsoleCapture();
+
+        var exit = await InvokeRunTurnAsync(host, projectFile, verbose);
+
+        Assert.Equal((0, "done\n"), (exit, console.Out));
+        Assert.Equal(MissionHandsProfile.ProjectWorkspace, host.Launch!.Profile);
+        var reports = console.Error.Split('\n').Where(line => line.Contains("Hands Read", StringComparison.Ordinal));
+        Assert.Equal(verbose ? ["Hands Read OK", "Hands Read DENIED"] : Array.Empty<string>(), reports);
+        Assert.DoesNotContain("notes.txt", console.Error);
+        Assert.DoesNotContain("private.txt", console.Error);
+        Assert.DoesNotContain("private content", console.Error);
+        Assert.DoesNotContain("outside content", console.Error);
+    }
+
     [Fact]
     public async Task Any_mission_runs_and_an_old_missions_key_is_ignored()
     {
@@ -278,20 +306,22 @@ public sealed class ForgeDurableRunTests : IDisposable
         Assert.Empty(harness.Proxy.Attempts);
     }
 
-    private async Task<string> WriteProjectAsync(string mission, string[]? folders = null, string source = Source, string? reply = null)
+    private async Task<string> WriteProjectAsync(string mission, string[]? folders = null, string source = Source,
+        string? reply = null, string? readRequest = null)
     {
         folders ??= ["."];
         foreach (var folder in folders)
             Directory.CreateDirectory(Path.Combine(_home, folder));
         Directory.CreateDirectory(Path.Combine(_home, "experts", "Researcher"));
         await File.WriteAllTextAsync(Path.Combine(_home, "mission.mcl"), source);
-        await File.WriteAllTextAsync(Path.Combine(_home, "experts", "Researcher", "expert.md"), reply is null ? RuleExpert : ModelExpert);
+        var model = readRequest is null ? ModelExpert : ModelExpert.Replace("role: judge", "role: agent");
+        await File.WriteAllTextAsync(Path.Combine(_home, "experts", "Researcher", "expert.md"), reply is null ? RuleExpert : model);
         await File.WriteAllTextAsync(Path.Combine(_home, "forge.toml"),
             "[experts]\nResearcher = \"https://invalid.example/Researcher\"\n\n" + (reply is null ? "" : TestSubscriptionCli.Profile));
         if (reply is not null)
         {
             _cliBin ??= Directory.CreateTempSubdirectory("forge-test-cli-").FullName;
-            TestSubscriptionCli.Install(_cliBin, reply);
+            TestSubscriptionCli.Install(_cliBin, reply, readRequest);
             Environment.SetEnvironmentVariable("PATH", _cliBin + Path.PathSeparator + _originalPath);
         }
         var projectFile = Path.Combine(_home, "forge.project.json");

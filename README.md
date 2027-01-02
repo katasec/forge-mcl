@@ -36,7 +36,7 @@ Forge runs the pipeline locally and keeps the conversation history in the cloud.
 steps, configure a signed-in Claude Code or Codex model in the mission's `forge.toml`. See
 [run boundaries](src/ForgeMission.Cli/README.md#important-flows-and-constraints).
 
-### Use a signed-in CLI for a tool-free mission
+### Use a signed-in CLI for a mission
 
 Sign in to Claude Code or Codex with your subscription. Run `forge provider scaffold cli`
 to print the Claude Opus 5.5 profile. Add it to the mission's `forge.toml`, replacing any
@@ -52,9 +52,11 @@ model = "gpt-6.3-astra"
 Claude Code and Codex profiles can include `effort = "high"` in `forge.toml`. The selected CLI
 determines which values it supports and chooses its own default when `effort` is omitted.
 
-Run the same `forge run` command. Supply evidence as named inputs. The local CLI sends prompts
-to its provider under your account's subscription and overage settings. Forge records the model
-messages, expert steps, and final outcome in the cloud conversation.
+Run the same `forge run` command. Agents can read files and list directories in the project's
+declared folders by default. The selected provider receives prompts and read results under
+your account's subscription and overage settings. Reads can require extra subscription calls.
+Forge records the original request, final reply, expert steps and outcome in the cloud conversation.
+The request and reply can quote source.
 
 ## CLI releases
 

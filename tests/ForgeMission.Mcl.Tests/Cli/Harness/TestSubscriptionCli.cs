@@ -14,13 +14,16 @@ internal static class TestSubscriptionCli
 
         """;
 
-    public static void Install(string directory, string reply)
+    public static void Install(string directory, string reply, string? readRequest = null)
     {
         if (OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("The test subscription CLI is a POSIX executable.");
 
         var executable = Path.Combine(directory, "codex");
-        var message = """{"type":"item.completed","item":{"type":"agent_message","text":""" + JsonSerializer.Serialize(reply) + "}}";
+        static string Message(string text) =>
+            """{"type":"item.completed","item":{"type":"agent_message","text":""" + JsonSerializer.Serialize(text) + "}}";
+        if (readRequest is not null)
+            File.WriteAllText(executable + ".read", Message(readRequest) + "\n");
         File.WriteAllText(executable, $$"""
             #!/bin/sh
             set -eu
@@ -30,12 +33,14 @@ internal static class TestSubscriptionCli
             fi
             [ "$1" = exec ]
             cat >/dev/null
-            cat <<'EVENTS'
-            {"type":"thread.started"}
-            {"type":"turn.started"}
-            {{message}}
-            {"type":"turn.completed"}
-            EVENTS
+            printf '%s\n' '{"type":"thread.started"}' '{"type":"turn.started"}'
+            if [ -f "$0.read" ]; then
+                cat "$0.read"
+                rm "$0.read"
+            else
+                printf '%s\n' '{{Message(reply)}}'
+            fi
+            printf '%s\n' '{"type":"turn.completed"}'
             """);
         File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
