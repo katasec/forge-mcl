@@ -6,6 +6,31 @@ namespace ForgeMission.Core.Runtime;
 // One value-only input policy shared by package admission and root-tool replay.
 public static class DurableMissionInputPolicy
 {
+    public static bool TryValidateInputNames(IReadOnlyCollection<string> requiredNames,
+        IReadOnlyCollection<string> admittedNames,
+        IReadOnlyCollection<string> suppliedNames, out string? reason)
+    {
+        reason = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in suppliedNames)
+        {
+            if (!IsIdentifier(name) || ContextKeys.IsReserved(name)
+                || !seen.Add(name) || !admittedNames.Contains(name, StringComparer.Ordinal))
+            {
+                reason = $"Input name '{name}' is invalid, reserved, duplicated or undeclared.";
+                return false;
+            }
+        }
+
+        if (requiredNames.Any(parameter => !seen.Contains(parameter)))
+        {
+            reason = "All root mission parameters must be supplied explicitly.";
+            return false;
+        }
+
+        return true;
+    }
+
     internal static IReadOnlyList<string> AdmittedNames(
         Program ast, IReadOnlyDictionary<string, ExpertDefinition> experts, string rootName)
     {
